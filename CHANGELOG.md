@@ -2,6 +2,7 @@
 
 Part of the CMA documentation (README.md, Documentation map). Newest first, one dated line per change.
 
+- 1 December 2026 (this PR, Martin's brief): addition 0010f re-creates `cma.lead_to_order_of` from the deal's contacts (same signature, columns and rows) so Lead cohorts reads fast at prod's scale, with `264`/`265`, `95` A5 edited and a x1 lead-cohorts block in `web/verify/perf-volume-fixture.sql`; `records/0010c-prod-2026-12-01/` written down from Martin's report (`node tools/check-records.mjs` passed) (docs/architecture/data-model/0008.md, 0001-0005b.md; docs/decisions.md)
 - 27 November 2026 (this PR, Martin's brief): the Planned hours card on the Roster planner no longer draws the bars under "This week" and "This day"; the label, the hours figure and the "of … on shift" text stay, "Per assignment" keeps its per-row bars (`web/src/components/PlannedMeter.tsx`; docs/product/features.md, Assignments; docs/definitions.md, Planned (roster); docs/decisions.md)
 - 27 November 2026 (records of 0010c, this PR): 0010c ran in dev with `tools/runners/migration.sh`, `RESULT … OK` in 13 s (`records/0010c-dev-2026-11-27`, written down from Martin's report); prod runs after the merge
 - 27 November 2026 (records of 0010d, #341): 0010d ran in dev and prod with `tools/runners/migration.sh`, each after the printed Studio step as postgres, both `RESULT … OK` in 11 s (`records/0010d-dev-2026-11-27`, `records/0010d-prod-2026-11-27`, written down from Martin's report)
