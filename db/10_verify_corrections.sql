@@ -6,6 +6,9 @@
 -- Block A's additions list prints <you>, <another login> or postgres for whoever applied each addition, never
 -- the login itself (Decision log, 9 Nov 2026, verify output from prod).
 --
+-- Edited by 262_correct_own_day.sql (addition 0010e): block C's lead holds workday.team and not workday.correct_own, so
+-- C4's own-day refusal still applies to them.
+--
 -- Block C checks 10 refusals. Each expected refusal is caught and logged as a notice "PASS ..."
 -- (Cloud SQL Studio does not show notices). A refusal that does not happen raises the error
 -- "FAIL ...", and one with an unexpected code stops the block with that error: no error means all
@@ -62,8 +65,13 @@ values (cma.current_tenant_id(), 'verify.agent@example.com', 'Verify Agent'),
 insert into cma.user_role (tenant_id, user_id, role_id)
 select cma.current_tenant_id(),
        (select id from cma.app_user where tenant_id = cma.current_tenant_id() and email = 'verify.lead@example.com'),
-       (select role_id from cma.role_permission
-        where tenant_id = cma.current_tenant_id() and permission_key = 'workday.team' order by role_id limit 1)
+       -- a role holding workday.team and not workday.correct_own (addition 0010e: its holder may correct their own day,
+       -- which C4 refuses); before 0010e no role holds it, so the pick is the same
+       (select rp.role_id from cma.role_permission rp
+        where rp.tenant_id = cma.current_tenant_id() and rp.permission_key = 'workday.team'
+          and not exists (select 1 from cma.role_permission x
+                          where x.tenant_id = rp.tenant_id and x.role_id = rp.role_id and x.permission_key = 'workday.correct_own')
+        order by rp.role_id limit 1)
 union all
 select cma.current_tenant_id(),
        (select id from cma.app_user where tenant_id = cma.current_tenant_id() and email = 'verify.agent@example.com'),

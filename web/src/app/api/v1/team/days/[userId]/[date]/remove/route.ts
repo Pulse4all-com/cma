@@ -13,8 +13,9 @@ type Params = { params: Promise<{ userId: string; date: string }> };
  * events and corrections and is no longer listed. Answers { day, events } as the day now stands: day is null.
  *
  * Keyed by person and date like the day's other routes (the day editor holds no workday id; the database finds
- * the day). 400 a reason outside 3 to 500 characters, 403 without workday.team or for one's own day, 404 no day
- * on that date, 409 day_removed (already removed) or day_open (end the day first). Same guards as the other
+ * the day). 400 a reason outside 3 to 500 characters, 403 without workday.team or for one's own day without
+ * workday.correct_own (addition 0010e), 404 no day on that date, 409 day_removed (already removed) or day_open (end
+ * the day first). Same guards as the other
  * writes: header x-cma-request: 1 and no cross-site requests.
  */
 export async function POST(request: Request, { params }: Params) {

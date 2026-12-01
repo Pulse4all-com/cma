@@ -336,7 +336,9 @@ insert into pg_temp.reads_0131 (part, page, name, sql, cls, perms) values
 -- Waiting for you reads the three counts since addition 0009u (cma.my_follow_up_counts); the rows are /me/follow-up's
 ('a', 'welcome agent', 'waiting for you', $q$select * from cma.my_follow_up_counts()$q$, 'agent', array['leads.accept', 'workday.own']),
 ('a', 'my follow-up', 'my rows', $q$select cma.my_follow_up()$q$, 'agent', array['leads.accept', 'workday.own']),
-('a', 'welcome manager', 'team hours 31 days', $q$select t.* from cma.team_hours(date '{today}' - 31, date '{today}' - 1, null) t order by t.business_date, t.display_name, t.user_id$q$, 'agent', array['workday.team']),
+-- Team hours' two rows read the web's statement since addition 0010e (262): the Self-corrected flag per corrected day
+-- (postgres.ts SELF_CORRECTED), one index probe per row in the same statement
+('a', 'welcome manager', 'team hours 31 days', $q$select t.*, t.has_correction and coalesce((select true from cma.workday w join cma.time_event e on e.tenant_id = w.tenant_id and e.workday_id = w.id where w.tenant_id = cma.current_tenant_id() and w.user_id = t.user_id and w.business_date = t.business_date and e.source = 'correction' and e.approved_by = t.user_id limit 1), false) as self_corrected from cma.team_hours(date '{today}' - 31, date '{today}' - 1, null) t order by t.business_date, t.display_name, t.user_id$q$, 'agent', array['workday.team']),
 ('a', 'welcome manager', 'follow-up summary', $q$select * from cma.follow_up_summary()$q$, 'agent', array['monitoring.live', 'performance.team', 'workday.team']),
 ('a', 'welcome admin', 'roles', $q$select * from cma.roles()$q$, 'agent', array['users.manage_all']),
 ('a', 'my hours', 'own days 7 days', $q$select s.business_date, s.status, s.started_at, s.ended_at, s.working_seconds,
@@ -359,7 +361,7 @@ insert into pg_temp.reads_0131 (part, page, name, sql, cls, perms) values
 ('a', 'team people', 'linked accounts', $q$select * from cma.linked_account_systems(), cma.linked_accounts()$q$, 'agent', array['users.manage_agents', 'users.manage_all']),
 ('a', 'team people', 'invitations', $q$select * from cma.invitations()$q$, 'agent', array['users.manage_agents', 'users.manage_all']),
 ('a', 'team hours', 'team people', $q$select * from cma.team_people()$q$, 'agent', array['workday.team']),
-('a', 'team hours', 'team hours 7 days', $q$select t.* from cma.team_hours(date '{today}' - 6, '{today}', null) t order by t.business_date, t.display_name, t.user_id$q$, 'agent', array['workday.team']),
+('a', 'team hours', 'team hours 7 days', $q$select t.*, t.has_correction and coalesce((select true from cma.workday w join cma.time_event e on e.tenant_id = w.tenant_id and e.workday_id = w.id where w.tenant_id = cma.current_tenant_id() and w.user_id = t.user_id and w.business_date = t.business_date and e.source = 'correction' and e.approved_by = t.user_id limit 1), false) as self_corrected from cma.team_hours(date '{today}' - 6, '{today}', null) t order by t.business_date, t.display_name, t.user_id$q$, 'agent', array['workday.team']),
 ('a', 'roster week', 'roster week', $q$select * from cma.roster_week('{monday}', null)$q$, 'agent', array['roster.manage']),
 ('a', 'roster week', 'roster people', $q$select * from cma.roster_people('{monday}', null)$q$, 'agent', array['roster.manage']),
 ('a', 'roster week', 'roster entries', $q$select * from cma.roster_entries('{monday}', null)$q$, 'agent', array['roster.manage']),
