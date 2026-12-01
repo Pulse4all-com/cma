@@ -334,13 +334,14 @@ export const REMOVE_REFUSAL = {
 
 /**
  * Whether the day editor offers Remove day: in the Correct dialog of a day (not in Add day), never on the viewer's
- * own day (the database refuses it, CMA06, as it refuses Correct there) and only on a day with an effective event.
+ * own day unless the viewer holds workday.correct_own (addition 0010e; without it the database refuses it, CMA06, as it
+ * refuses Correct there) and only on a day with an effective event.
  * An open day is offered disabled, with the reason as its hint: the database refuses it until the day has ended
  */
 export function removeDayState(p: {
-  mode: "correct" | "add"; personId: string; meId: string; rows: number; open: boolean;
+  mode: "correct" | "add"; personId: string; meId: string; rows: number; open: boolean; mayCorrectOwn?: boolean;
 }): "hidden" | "disabled" | "enabled" {
-  if (p.mode !== "correct" || p.personId === p.meId || p.rows === 0) return "hidden";
+  if (p.mode !== "correct" || (p.personId === p.meId && !p.mayCorrectOwn) || p.rows === 0) return "hidden";
   return p.open ? "disabled" : "enabled";
 }
 

@@ -590,14 +590,34 @@ type TeamRow = {
   needs_correction: boolean;
   has_correction: boolean;
   sessions: number;
+  self_corrected?: boolean;
 };
+
+/**
+ * A self-correction (addition 0010e): a correction whose approver is the day's own person, which the database allows only
+ * to a holder of workday.correct_own. Read in the same statement as the rows cma.team_hours (or cma.team_day) has already
+ * permitted, under row-level security; only a day that has a correction is looked at (by the workday's unique key and
+ * time_event_workday_idx). Works on a database before 0010e too: no self-correction exists there
+ */
+const SELF_CORRECTED = `t.has_correction and exists (
+           select 1 from cma.workday w
+           join cma.time_event e on e.tenant_id = w.tenant_id and e.workday_id = w.id
+           where w.tenant_id = cma.current_tenant_id() and w.user_id = t.user_id and w.business_date = t.business_date
+             and e.source = 'correction' and e.approved_by = t.user_id) as self_corrected`;
+
+/** cma.team_day in its own order, each correction marked when its approver is the day's person ($1, the person asked) */
+const TEAM_DAY = `select d.*,
+       d.source = 'correction' and exists (select 1 from cma.time_event e
+         where e.tenant_id = cma.current_tenant_id() and e.id = d.event_id and e.approved_by = $1::uuid) as is_self_correction
+    from cma.team_day($1::uuid, $2::date) d
+   order by d.occurred_at, d.recorded_at, d.event_id`;
 
 /**
  * cma.team_hours in the function's own order, with each day's sessions (the effective clock-ins of the person's
  * day, addition 0008zp) as the function's last column since addition 0008zs: the summary computes them once for
  * the days asked, where the web counted them per row before. `args` are the call's bound parameters, never caller text
  */
-const TEAM_HOURS = (args: string) => `select t.*
+const TEAM_HOURS = (args: string) => `select t.*, ${SELF_CORRECTED}
     from cma.team_hours(${args}) t
    order by t.business_date, t.display_name, t.user_id`;
 
@@ -612,6 +632,7 @@ type EventRow = {
   supersedes_event_id: string | null;
   reason: string | null;
   approved_by_name: string | null;
+  is_self_correction?: boolean;
   is_effective: boolean;
   import_batch_key: string | null;
   hours_market_code?: string | null;
@@ -632,6 +653,7 @@ function toTeamDay(r: TeamRow): TeamDay {
     isCapped: r.is_capped,
     needsCorrection: r.needs_correction,
     hasCorrection: r.has_correction,
+    selfCorrected: r.self_corrected ?? false,
     sessions: r.sessions,
   };
 }
@@ -648,6 +670,7 @@ function toTimeEvent(r: EventRow): TimeEvent {
     supersedes: r.supersedes_event_id,
     reason: r.reason,
     approvedByName: r.approved_by_name,
+    isSelfCorrection: r.is_self_correction ?? false,
     isEffective: r.is_effective,
     importBatchKey: r.import_batch_key ?? null,
     hoursMarket: r.hours_market_code ?? null,
@@ -664,7 +687,7 @@ async function readHoursMarkets(q: Querier): Promise<HoursMarket[]> {
 
 async function readTeamDay(q: Querier, userId: string, date: DateKey): Promise<TeamDayDetail> {
   const day = await q.query<TeamRow>(TEAM_HOURS("$2::date, $2::date, $1::uuid"), [userId, date]);
-  const events = await q.query<EventRow>(`select * from cma.team_day($1::uuid, $2::date)`, [userId, date]);
+  const events = await q.query<EventRow>(TEAM_DAY, [userId, date]);
   // Correct day's Market column offers every hours market, an inactive one included (a past day may hold one)
   return { day: day.rows[0] ? toTeamDay(day.rows[0]) : null, events: events.rows.map(toTimeEvent), hoursMarkets: await readHoursMarkets(q) };
 }

@@ -15,7 +15,8 @@ const MAX_DAYS = 92;
 /**
  * Team hours (Report): clock-in and clock-out per person per day, with Correct a day and Add day.
  * Shown to people holding workday.team; the database checks that permission again on every read
- * and every correction (CMA06). Staff data only, never customer data. With needs=correction in the
+ * and every correction (CMA06). A holder of workday.correct_own (addition 0010e) may correct their own row too, and a
+ * day so corrected carries the Self-corrected chip. Staff data only, never customer data. With needs=correction in the
  * address (Welcome's Needs attention line, the IT audit of 17 October 2026) only the days to correct
  * are shown (not clocked out, or needing a correction), with a chip saying so and the way back to all.
  */
@@ -57,6 +58,8 @@ export default async function TeamHoursPage({ searchParams }: PageProps<"/team/h
     if (d.isCapped) out.push({ tone: "warning", label: t.notClockedOut });
     else if (d.needsCorrection) out.push({ tone: "warning", label: t.needsCorrection });
     if (d.hasCorrection) out.push({ tone: "neutral", label: t.corrected });
+    // A self-correction (addition 0010e): the person corrected or removed their own day, with workday.correct_own
+    if (d.selfCorrected) out.push({ tone: "neutral", label: t.selfCorrected, hint: t.selfCorrectedHint });
     // A day clocked in again (0008zp): first clock-in, last clock-out, the gap counted nowhere
     if (d.sessions > 1) out.push({ tone: "neutral", label: t.sessions.replace("{n}", String(d.sessions)) });
     return out;
@@ -137,6 +140,7 @@ export default async function TeamHoursPage({ searchParams }: PageProps<"/team/h
           person={person}
           query={query}
           meId={me.userId}
+          mayCorrectOwn={me.permissions.includes("workday.correct_own")}
           today={today}
           statuses={statuses}
           copy={pickCopy(copy, "exports", "teamHours", "dayEditor")}

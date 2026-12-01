@@ -31,7 +31,7 @@ export interface HoursRow {
   zoneLabel: string | null;
   workedLabel: string;
   paidLabel: string;
-  chips: { tone: "info" | "warning" | "neutral"; label: string }[];
+  chips: { tone: "info" | "warning" | "neutral"; label: string; hint?: string }[];
   own: boolean;
 }
 
@@ -42,6 +42,7 @@ export function TeamHoursView({
   person,
   query,
   meId,
+  mayCorrectOwn,
   today,
   statuses,
   copy,
@@ -57,6 +58,8 @@ export function TeamHoursView({
   /** The period part of the query string, kept when the filter changes */
   query: Record<string, string>;
   meId: string;
+  /** The viewer holds workday.correct_own (addition 0010e): their own row's Correct is enabled */
+  mayCorrectOwn: boolean;
   today: DateKey;
   statuses: WorkStatus[];
   copy: Pick<Copy, "exports" | "teamHours" | "dayEditor">;
@@ -199,7 +202,7 @@ export function TeamHoursView({
                   <td className="px-3">
                     <span className="flex flex-wrap gap-1 whitespace-nowrap">
                       {r.chips.map((c) => (
-                        <Badge key={c.label} tone={c.tone}>
+                        <Badge key={c.label} tone={c.tone} title={c.hint}>
                           {c.label}
                         </Badge>
                       ))}
@@ -209,8 +212,8 @@ export function TeamHoursView({
                     <Button
                       variant="outlined"
                       size="sm"
-                      disabled={r.own}
-                      title={r.own ? t.ownDay : undefined}
+                      disabled={r.own && !mayCorrectOwn}
+                      title={r.own && !mayCorrectOwn ? t.ownDay : undefined}
                       onClick={() =>
                         open({ mode: "correct", userId: r.userId, displayName: r.displayName, date: r.date, timeZone: r.timeZone })
                       }
@@ -242,6 +245,7 @@ export function TeamHoursView({
           target={target}
           people={people}
           meId={meId}
+          mayCorrectOwn={mayCorrectOwn}
           today={today}
           statuses={statuses}
           copy={copy}

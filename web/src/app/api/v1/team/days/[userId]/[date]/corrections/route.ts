@@ -65,8 +65,8 @@ function parseChanges(raw: unknown): CorrectionChange[] {
  * On a date without a day this is Add day, and the first change must be the start. The caller is
  * the approver (V1). Answers { day, events } as the day now stands.
  *
- * 400 invalid shape or edit, 403 without workday.team or for one's own day, 404 unknown person or
- * status. Same guards as the other writes: header x-cma-request: 1 and no cross-site requests.
+ * 400 invalid shape or edit, 403 without workday.team or for one's own day without workday.correct_own (addition
+ * 0010e), 404 unknown person or status. Same guards as the other writes: header x-cma-request: 1 and no cross-site requests.
  */
 export async function POST(request: Request, { params }: Params) {
   return forPrincipal(async (me) => {

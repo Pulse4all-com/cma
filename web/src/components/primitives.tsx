@@ -125,9 +125,9 @@ const badgeClass: Record<BadgeTone, string> = {
 };
 
 /* 7.5: colour is never the only signal, the label is always present */
-export function Badge({ tone, children }: { tone: BadgeTone; children: ReactNode }) {
+export function Badge({ tone, title, children }: { tone: BadgeTone; title?: string; children: ReactNode }) {
   return (
-    <span className={`inline-block rounded-button px-2 py-0.5 text-caption font-semibold ${badgeClass[tone]}`}>
+    <span title={title} className={`inline-block rounded-button px-2 py-0.5 text-caption font-semibold ${badgeClass[tone]}`}>
       {children}
     </span>
   );
