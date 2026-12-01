@@ -1025,6 +1025,9 @@ begin
   if coalesce(current_setting('cma.local_fixture', true), '') <> 'on' then
     raise exception 'local fixture only: run  set cma.local_fixture = ''on''  in this session first';
   end if;
+  if exists (select 1 from pg_roles where rolname = 'cloudsqladmin') then
+    raise exception 'this is a Cloud SQL instance (the role cloudsqladmin exists): the volume fixture is for a local database only';
+  end if;
   if to_regprocedure('cma.lead_cohorts_of(uuid,timestamptz,timestamptz,timestamptz)') is null then
     raise notice 'Lead cohorts not present (120 not run): no lead orders written';
     return;
