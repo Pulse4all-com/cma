@@ -3535,7 +3535,7 @@ Proposed in the brief of 3 November 2026 and decided by Martin that day (additio
 | Equivalent in the source system | None |
 | Not to use | "Own correction" or "self-approved" for it; the four-eyes rule still holds for everyone without `workday.correct_own` |
 | Status | Decided |
-| Decided | 1 December 2026 (Martin); docs/decisions.md, 1 Dec 2026, "Admins hold workday.correct_own ..." and "Definitions: Self-correction ..." (this PR, addition 0010e) |
+| Decided | 1 December 2026 (Martin); docs/decisions.md, 1 Dec 2026, "Admins hold workday.correct_own ..." and "Definitions: Self-correction ..." (#343, addition 0010e) |
 | Used by | Team hours (Correct on the own row, the chip); the day editor (Add day, Remove day, history); API `GET /api/v1/team/hours`, `GET /api/v1/team/days/{userId}/{date}`; Account (What your role allows) |
 | As built today | `262` (`cma.correct_workday`, `cma.correct_time_event`, `cma.remove_workday` check the permission; the default ladder gives it to the admin only, every tenant's system admin role and `cma.seed_default_roles`) and `263`, and the web |
 
