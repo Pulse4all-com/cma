@@ -22,7 +22,8 @@
 --       worked, 0 paid, 0 sessions, no stretch); not in Team hours, the hours export, time per status or the
 --       status-changes export, while the first admin's own day is in each (the controls); the day editor's history keeps
 --       every event, none effective
---   A2  refused, each writing nothing: the caller's own day (CMA06, correct_workday's message); no reason, a blank or a
+--   A2  refused, each writing nothing: the caller's own day (a supervisor's, without workday.correct_own: CMA06,
+--       correct_workday's message; edited by 262, addition 0010e, where it was the first admin's); no reason, a blank or a
 --       two-character reason, 501 characters (CMA04); an agent and an analyst without workday.team (CMA06); an open day
 --       (CMA04 "end the day before removing it"); another tenant's day both ways, an unknown and no id (CMA02); a second
 --       removal (CMA04 "this day has already been removed")
@@ -303,12 +304,12 @@ begin
     x := pg_temp.v0009g_tenant('verify-0009g-a2');
     y := pg_temp.v0009g_tenant('verify-0009g-a2-two');
     w  := pg_temp.v0009g_day(x, 'p1');            -- an agent's ended day
-    wa := pg_temp.v0009g_day(x, 'admin');         -- the first admin's own ended day
+    wa := pg_temp.v0009g_day(x, 'sup');           -- the supervisor's own ended day (an admin may remove their own since 0010e)
     wo := pg_temp.v0009g_day(x, 'p2', null);      -- an open day (never ended)
     wy := pg_temp.v0009g_day(y, 'p1');            -- tenant two's agent's day
 
-    -- the caller's own day
-    perform pg_temp.v0009g_as(x, 'admin');
+    -- the caller's own day, without workday.correct_own (263 proves an admin's, which holds it since 0010e)
+    perform pg_temp.v0009g_as(x, 'sup');
     v_n := pg_temp.v0009g_events();
     v_got := pg_temp.v0009g_try(wa.id, 'verify 0009g my own test day');
     if v_got <> 'CMA06: nobody corrects their own day' or pg_temp.v0009g_events() <> v_n or v_provoke then

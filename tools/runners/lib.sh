@@ -57,7 +57,10 @@ verdict_of () {
   case "$check" in
     rc)       if [ "$rc" = 0 ]; then echo "OK"; else echo "FAIL"; fi ;;
     commit)   if [ "$rc" = 0 ] && grep -qx 'COMMIT' "$f"; then echo "OK $(grep -E '^INSERT 0 [0-9]+$' "$f" | tail -1), COMMIT"; else echo "FAIL no COMMIT"; fi ;;
-    verify)   if [ "$rc" = 0 ] && grep -qE 'PASS|verified' <<<"$row" && ! grep -qE '\| FAIL( |$)|(^|[^0-9])[1-9][0-9]* FAIL|PROVOKED' <<<"$row"; then
+    verify)   if [ -z "$row" ] && [ "$rc" = 0 ] && grep -qE '\|[[:space:]]*PASS[[:space:]]*($|\|)' "$f" && ! grep -qE '\|[[:space:]]*FAIL[[:space:]]*($|\|)' "$f"; then
+                # an older verify without a verdict row (47, 51): its rows end in PASS, none in FAIL
+                echo "OK $(grep -cE '\|[[:space:]]*PASS[[:space:]]*($|\|)' "$f") PASS rows, no FAIL row"
+              elif [ "$rc" = 0 ] && grep -qE 'PASS|verified' <<<"$row" && ! grep -qE '\| FAIL( |$)|(^|[^0-9])[1-9][0-9]* FAIL|PROVOKED' <<<"$row"; then
                 echo "OK $row"; else echo "FAIL ${row:-no verdict row}"; fi ;;
     provoked) if grep -q 'PROVOKED' <<<"$row" && ! grep -qE '(^|[^0-9])[1-9][0-9]* (OK|PASS|ok)' <<<"$row"; then
                 echo "OK $row"; else echo "FAIL not provoked, or a check passed: ${row:-no verdict row}"; fi ;;
