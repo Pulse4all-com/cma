@@ -6,6 +6,9 @@
 -- Block A's additions list prints <you>, <another login> or postgres for whoever applied each addition, never
 -- the login itself (Decision log, 9 Nov 2026, verify output from prod).
 --
+-- Edited by 262_correct_own_day.sql (addition 0010e): block C's lead holds workday.team and not workday.correct_own, so
+-- C4's own-day refusal still applies to them.
+--
 -- Block C checks 10 refusals. Each expected refusal is caught and logged as a notice "PASS ..."
 -- (Cloud SQL Studio does not show notices). A refusal that does not happen raises the error
 -- "FAIL ...", and one with an unexpected code stops the block with that error: no error means all

@@ -11,7 +11,7 @@
 -- "PASS | 13 PASS, 0 FAIL" (provoked: "PROVOKED, NOT A PASS | 0 PASS, 13 FAIL"). A block that stopped counts its checks as
 -- FAIL; the verdict is reached only when the client goes on after an error (psql -v ON_ERROR_STOP=0, as the provoked run
 -- does). Run as your own IAM login after 262_correct_own_day.sql.
---   S1  the addition 0010e is recorded after 0010d; workday.correct_own is in the catalog; cma.correct_workday,
+--   S1  the additions 0010d and 0010e are both recorded; workday.correct_own is in the catalog; cma.correct_workday,
 --       cma.correct_time_event and cma.remove_workday are volatile plpgsql functions with the caller's rights, executable
 --       by cma_app and not by cma_readonly or PUBLIC, and each tests the own day with workday.correct_own
 --   S2  the default ladder: cma.seed_default_roles gives workday.correct_own to the admin only, its admin array still ends
@@ -22,8 +22,9 @@
 --       (cma.workday_summary) and is not listed in Team hours; the day editor's history keeps every event
 --   A2  a manager and a supervisor (workday.team, not workday.correct_own) on their own day: Correct a day, a single
 --       correction and Remove day are each refused CMA06 "nobody corrects their own day"; nothing written
---   A3  a person holding workday.correct_own without workday.team (a role a tenant could make): Correct a day and Remove day
---       on their own day are refused CMA06 "lacks permission workday.team" (workday.team is required first); nothing written
+--   A3  a person holding workday.correct_own without workday.team (the brief's "admin without workday.team", as a role a
+--       tenant could make, since the default admin holds both): Correct a day, a single correction and Remove day on their
+--       own day are refused CMA06 "lacks permission workday.team" (workday.team is required first); nothing written
 --   A4  another person's day as before: the admin corrects and the manager removes an agent's day; an agent is refused
 --       (CMA06 workday.team); and on the admin's own day the later refusals keep their order and message: a short reason
 --       (CMA04), an open day (CMA04 "end the day before removing it"), a second removal (CMA04 "this day has already been
@@ -186,7 +187,7 @@ begin
   if not exists (select 1 from cma.schema_migration where version = '0010e') or v_provoke
      or not exists (select 1 from cma.schema_migration where version = '0010d')
      or not exists (select 1 from cma.permission where key = 'workday.correct_own') then
-    raise exception 'FAIL S1: addition 0010e not recorded after 0010d, or workday.correct_own not in the catalog';
+    raise exception 'FAIL S1: addition 0010d or 0010e not recorded, or workday.correct_own not in the catalog';
   end if;
   foreach v_fn in array array['cma.correct_workday(uuid,date,jsonb,text)', 'cma.correct_time_event(uuid,text,timestamptz,text,uuid,text,uuid)',
                               'cma.remove_workday(uuid,text)'] loop
@@ -201,7 +202,7 @@ begin
     end if;
   end loop;
   insert into verify_0010e values (1, 'S1 addition, catalog, functions and rights', 'PASS',
-    '0010e after 0010d; workday.correct_own in the catalog; correct_workday, correct_time_event, remove_workday invoker, cma_app only, own day with workday.correct_own');
+    '0010d and 0010e recorded; workday.correct_own in the catalog; correct_workday, correct_time_event, remove_workday invoker, cma_app only, own day with workday.correct_own');
 end
 $$;
 
@@ -396,14 +397,15 @@ begin
     w := pg_temp.v0010e_day(x, 'ownonly');
     v_n := pg_temp.v0010e_events();
     v_got := pg_temp.v0010e_correct((x ->> 'ownonly')::uuid, '12:30', 'verify 0010e my own end')
+             || ' | ' || pg_temp.v0010e_single(w.id, '12:30', pg_temp.v0010e_end(w.id))
              || ' | ' || pg_temp.v0010e_remove(w.id, 'verify 0010e my own test day');
-    if v_got not like 'CMA06: user % lacks permission workday.team | CMA06: user % lacks permission workday.team'
+    if v_got not like 'CMA06: user % lacks permission workday.team | CMA06: user % lacks permission workday.team | CMA06: user % lacks permission workday.team'
        or not cma.has_permission((x ->> 'ownonly')::uuid, 'workday.correct_own')
        or pg_temp.v0010e_events() <> v_n or v_provoke then
       raise exception 'FAIL A3: workday.correct_own without workday.team gave [%]', v_got;
     end if;
     v_rows := v_rows || array['30', 'A3 workday.correct_own without workday.team is refused', 'PASS',
-      'Correct a day and Remove day on the own day: CMA06 lacks permission workday.team; nothing written'];
+      'Correct a day, a single correction and Remove day on the own day: CMA06 lacks permission workday.team; nothing written'];
     raise exception using errcode = 'CMAOK', message = 'rollback';
   exception when sqlstate 'CMAOK' then null;
   end;

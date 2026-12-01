@@ -37,6 +37,9 @@
 --                               this script no role holds it, so the pick is the same there
 --   163_verify_remove_day.sql   edited by this change: A2's own-day check is the supervisor's own day (the first admin's
 --                               own day is now removable, which 263 proves); dev only, as before
+-- cma.seed_default_roles also reaches every verify that creates a tenant through cma.create_tenant; none of them asserts
+-- the own-day refusal, the admin's permissions or their count (95 and 199 read its source, whose admin array still ends
+-- 'tenant.configure', 'messages.withdraw']), so none is run again for it.
 -- 263_verify_correct_own_day.sql (dev only, normal then provoked) proves the new rule.
 -- main's web runs unchanged on it: no function it calls changes its name, arguments or answers but for a holder of
 -- workday.correct_own on their own day, which main's screens do not offer.
