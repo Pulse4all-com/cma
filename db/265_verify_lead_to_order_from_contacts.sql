@@ -19,16 +19,19 @@
 --
 -- Run time: the session runs with jit off, both sides alike (0010c's setting for the cohorts' statement; the old side
 -- is the read prod timed out on, measured here without JIT). In prod 94's side is about 114 s for pulse4all-subscriptions
--- over the default span (records/0010c-prod-2026-12-01) and as long or longer over the year, so a run takes about 4 to 5
--- minutes, the provoked run as long: run both outside office hours. The new side takes well under a second per call.
+-- over the default span (records/0010c-prod-2026-12-01) and as long or longer over the year (it grows with the year's
+-- lead deals, not measured in prod), so a run takes 4 to 5 minutes or more, the provoked run as long, the one vCPU
+-- busy throughout: run both outside office hours, when no scheduled refresh is due. The new side takes well under a second per call.
 --
 --   S1  0010f recorded after 0010c; cma.lead_to_order_of(uuid, timestamptz, timestamptz) returns setof
 --       cma.lead_to_order_row, is sql, stable, in the caller's rights, without a setting (so cma.lead_cohorts_of still
 --       inlines it), cma_owner's, the application's only (not public, not the readers'), and reads the lead deals
 --       (cma.lead_deals_of), the contacts' references (cma.crm_contact_ref) and the store orders (cma.commerce_order)
---   S2  the store-order rule as cma.contact_store_orders_of has it: both bodies hold not a test, not cancelled, not
---       deleted, the order's system equal to the reference's and the connections of that system; 0010c's jit = off still
---       on cma.lead_cohort_rows_of and cma.lead_cohorts_of still settingless sql
+--   S2  the store-order rule as cma.contact_store_orders_of has it: every predicate of its join on the orders (today
+--       seven: the tenant, the connections of the reference's system, the customer's id, the system, not a test, not
+--       cancelled, not deleted) is in cma.lead_to_order_of's probe too, read from both bodies, so a filter added there
+--       later fails here until it is added here as well; 0010c's jit = off still on cma.lead_cohort_rows_of and
+--       cma.lead_cohorts_of still settingless sql
 --   E1  per tenant: the default span's rows of cma.lead_to_order_of equal 94's, row for row (as text) and in the same
 --       order (created_at, deal_id); the detail gives the deals, the deals with an order and the milliseconds of each side
 --   E2  per tenant: the same over a year
@@ -187,6 +190,18 @@ begin
 end
 $$;
 
+-- The store-order rule of a body: every predicate on commerce_order (alias co) in the text from p_pat's group, its
+-- aliases dropped and p_tenant_id read as tenant_id, so cma.contact_store_orders_of's join and cma.lead_to_order_of's
+-- probe compare as sets (a filter added to either later is seen, not only the six of today)
+create or replace function pg_temp.v10f_rule_of(p_src text, p_pat text)
+returns setof text
+language sql immutable
+as $$
+  select distinct regexp_replace(regexp_replace(btrim(x), '\m\w+\.(\w+)', '\1', 'g'), '\mp_tenant_id\M', 'tenant_id', 'g')
+  from regexp_split_to_table(substring(regexp_replace(p_src, '\s+', ' ', 'g') from p_pat), '(^| )(and|on|where) ') x
+  where x ~ '\mco\.'
+$$;
+
 -- ---------------------------------------------------------------------------------------------
 -- S1 and S2: the structure
 -- ---------------------------------------------------------------------------------------------
@@ -200,6 +215,7 @@ declare
   v_src  text;
   v_cs   text;
   v_rule text;
+  v_n    bigint;
 begin
   -- S1
   if not exists (select 1 from cma.schema_migration where version = '0010f') then
@@ -234,21 +250,26 @@ begin
   perform pg_temp.v10f_row(1, 'S1', '0010f recorded; cma.lead_to_order_of a settingless stable sql function, the application''s only, reading the deals, references and orders',
                            v_bad = '', case when v_bad = '' then 'sql, stable, no setting' else v_bad end);
 
-  -- S2: each filter of the store-order rule in both bodies
+  -- S2: every predicate of cma.contact_store_orders_of on the orders also in cma.lead_to_order_of's probe, and the
+  -- connections of the reference's system
   v_bad := '';
   v_cs := (select prosrc from pg_proc where oid = v_cso);
   if v_cs is null or v_src is null then
     v_bad := v_bad || 'a function missing; ';
   else
-    foreach v_rule in array array['not co\.is_test', 'co\.cancelled_at is null', 'co\.source_deleted_at is null',
-                                  'co\.source_system = \w+\.system', 'co\.connection_id = any \(sys\.ids\)', 'sys\.adapter = \w+\.system'] loop
-      if v_cs !~ v_rule then
-        v_bad := v_bad || 'cma.contact_store_orders_of lacks ' || v_rule || '; ';
-      end if;
-      if v_src !~ v_rule then
-        v_bad := v_bad || 'cma.lead_to_order_of lacks ' || v_rule || '; ';
-      end if;
-    end loop;
+    select count(*), string_agg(r, '; ' order by r collate "C") filter (where r not in (
+             select pg_temp.v10f_rule_of(v_src, 'from cma\.commerce_order co (.*?) order by co\.source_created_at')))
+      into v_n, v_rule
+    from pg_temp.v10f_rule_of(v_cs, 'cma\.commerce_order co (.*)$') r;
+    if v_n < 7 then
+      v_bad := v_bad || 'cma.contact_store_orders_of''s rule not found (' || v_n || ' predicates); ';
+    end if;
+    if v_rule is not null then
+      v_bad := v_bad || 'cma.lead_to_order_of lacks ' || v_rule || '; ';
+    end if;
+    if v_cs !~ 'sys\.adapter = \w+\.system' or v_src !~ 'sys\.adapter = \w+\.system' then
+      v_bad := v_bad || 'the connections per system differ; ';
+    end if;
   end if;
   if (select array_to_string(proconfig, ',') from pg_proc where oid = v_rows) is distinct from 'jit=off' then
     v_bad := v_bad || 'cma.lead_cohort_rows_of settings ' || coalesce((select array_to_string(proconfig, ',') from pg_proc where oid = v_rows), 'none') || '; ';
@@ -259,7 +280,7 @@ begin
     v_bad := v_bad || 'cma.lead_cohorts_of not a settingless sql function reading cma.lead_to_order_of; ';
   end if;
   perform pg_temp.v10f_row(2, 'S2', 'the store-order rule as cma.contact_store_orders_of has it; 0010c''s jit=off and the inlined cohorts left as they were',
-                           v_bad = '', case when v_bad = '' then 'six filters in both; jit=off' else v_bad end);
+                           v_bad = '', case when v_bad = '' then format('%s predicates of cma.contact_store_orders_of in both; jit=off', v_n) else v_bad end);
 end
 $$;
 
@@ -378,6 +399,7 @@ drop function if exists pg_temp.v10f_report_94(uuid, date, date, text, text, tex
 drop function if exists pg_temp.v10f_rows_94(uuid, date, date, timestamptz);
 drop function if exists pg_temp.v10f_cohorts_of_94(uuid, timestamptz, timestamptz, timestamptz);
 drop function if exists pg_temp.v10f_lto_94(uuid, timestamptz, timestamptz);
+drop function if exists pg_temp.v10f_rule_of(text, text);
 drop function if exists pg_temp.v10f_row(integer, text, text, boolean, text);
 drop table if exists pg_temp.v10f_old_rows;
 

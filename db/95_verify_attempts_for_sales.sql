@@ -208,6 +208,7 @@ declare
   v_provoke boolean := current_setting('verify.provoke')::boolean;
   v_bad     text;
   v_fn      text;
+  v_txt     text;
 begin
   if not current_setting('verify.is_dev')::boolean then
     return;
@@ -316,15 +317,28 @@ begin
   if (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_calls_of(uuid,uuid,text,text,text[],timestamptz)')) ~ 'cma\.crm_call\M' then
     v_bad := v_bad || 'a rule written twice; ';
   end if;
-  -- lead to order: before 0010f over cma.contact_store_orders_of; from 0010f on with each of its store-order filters
+  -- lead to order: before 0010f over cma.contact_store_orders_of; from 0010f on every predicate of that function's join
+  -- on the orders (its aliases dropped, p_tenant_id read as tenant_id) also in lead to order's probe, read from both
+  -- bodies (as 265's S2), so a filter added to one later fails here until the other has it too
   if (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_to_order_of(uuid,timestamptz,timestamptz)')) !~ 'cma\.contact_store_orders_of\(' then
-    foreach v_fn in array array['not co\.is_test', 'co\.cancelled_at is null', 'co\.source_deleted_at is null',
-                                'co\.source_system = \w+\.system', 'co\.connection_id = any \(sys\.ids\)', 'sys\.adapter = \w+\.system'] loop
-      if (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.contact_store_orders_of(uuid)')) !~ v_fn
-         or (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_to_order_of(uuid,timestamptz,timestamptz)')) !~ v_fn then
-        v_bad := v_bad || 'the store-order rule differs (' || v_fn || '); ';
-      end if;
-    end loop;
+    with src as (
+      select (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.contact_store_orders_of(uuid)')) as cs,
+             (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_to_order_of(uuid,timestamptz,timestamptz)')) as lo
+    ),
+    rule as (
+      select k.side, regexp_replace(regexp_replace(btrim(x), '\m\w+\.(\w+)', '\1', 'g'), '\mp_tenant_id\M', 'tenant_id', 'g') as r
+      from src
+      cross join lateral (values ('cs', substring(regexp_replace(src.cs, '\s+', ' ', 'g') from 'cma\.commerce_order co (.*)$')),
+                                 ('lo', substring(regexp_replace(src.lo, '\s+', ' ', 'g')
+                                                  from 'from cma\.commerce_order co (.*?) order by co\.source_created_at'))) k(side, txt)
+      cross join lateral regexp_split_to_table(k.txt, '(^| )(and|on|where) ') x
+      where x ~ '\mco\.'
+    )
+    select case when (select count(distinct r) from rule where side = 'cs') < 7 then 'the store-order rule not found; '
+                else coalesce('the store-order rule differs (' || string_agg(distinct c.r, '; ') || '); ', '') end
+      into v_txt
+    from (select r from rule where side = 'cs' except select r from rule where side = 'lo') c;
+    v_bad := v_bad || coalesce(v_txt, '');
   end if;
   insert into verify_0008z values (5, 'A5 the calls, the store orders and the window each written once; 0007d''s business time reused',
     case when v_bad = '' and not v_provoke then 'PASS' else 'FAIL' end, v_bad);

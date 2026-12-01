@@ -54,8 +54,10 @@
 --
 -- The store-order filters are now written in two places: cma.contact_store_orders_of (unchanged; cma.sales_deals_of
 -- reads it) and here, because the probe needs the reference's system and external id, which that function does not
--- return. 265's S2 checks that this body holds each of its filters, and 95's A5 (edited by this change) checks the same
--- instead of 'lead to order reads cma.contact_store_orders_of'. Readers left unchanged: cma.contact_store_orders_of
+-- return. 265's S2 reads every predicate of that function's join on the orders from its body and requires each in this
+-- probe too (seven today), so a filter added there later fails 265 until it is added here; 95's A5 (edited by this
+-- change) checks the same instead of 'lead to order reads cma.contact_store_orders_of'. One inlinable function holding
+-- the probe, read by both, would put the rule back in one place: a later addition, not this one. Readers left unchanged: cma.contact_store_orders_of
 -- (234) and its per-deal join in cma.sales_deals_of (94; read by cma.attempts_per_deal_of and cma.attempts_of_deal (100),
 -- the funnel (98), cma.lead_cohorts_of (120) and cma.speed_to_lead_of (242)): a join of all the deals' contacts at once,
 -- not a lateral per deal, and outside this measurement. The callers of this function, unchanged: cma.lead_cohorts_of
@@ -73,6 +75,11 @@
 --                                          subscriptions     263 to 315 ms              167 to 197 ms
 --   cma.lead_to_order_of, a year (265 E2) invest           57,334 to 58,187 ms          122 to 144 ms
 --                                          subscriptions     312 to 348 ms              193 to 203 ms
+--   cma.lead_to_order_of, unbounded       invest           55,700 ms                    121 to 126 ms
+--     (cma_read.lead_to_order_rows()'s)    subscriptions     216 ms                     218 to 224 ms
+--   the default span as a prepared statement with plan_cache_mode = force_generic_plan (cma.lead_to_order_rows passes
+--   parameters and may go generic): invest 76 to 89 ms, subscriptions 220 to 242 ms, the probe through
+--   commerce_order_customer_idx as in the custom plan (the page's own path is an execute, planned at every call)
 --   cma.lead_cohorts_report_of, default   invest           40,432 to 42,084 ms (3)      168 to 231 ms (7; the 7th 170)
 --     span, calls in one session           subscriptions     905 to 1,060 ms (3)        713 to 892 ms (7; the 7th 782)
 --   131's row 'lead cohorts' (subscriptions; invest has no reader of reports): 615.5 ms (previous month) and 865.7 ms
