@@ -599,16 +599,19 @@ type TeamRow = {
  * permitted, under row-level security; only a day that has a correction is looked at (by the workday's unique key and
  * time_event_workday_idx). Works on a database before 0010e too: no self-correction exists there
  */
-const SELF_CORRECTED = `t.has_correction and exists (
-           select 1 from cma.workday w
+// A scalar subquery, never exists(): the functions declare no rows (1,000 estimated), and at that estimate an exists may be
+// planned hashed, over every correction of the tenant (night N06); a scalar subquery stays one index probe per row
+const SELF_CORRECTED = `t.has_correction and coalesce((
+           select true from cma.workday w
            join cma.time_event e on e.tenant_id = w.tenant_id and e.workday_id = w.id
            where w.tenant_id = cma.current_tenant_id() and w.user_id = t.user_id and w.business_date = t.business_date
-             and e.source = 'correction' and e.approved_by = t.user_id) as self_corrected`;
+             and e.source = 'correction' and e.approved_by = t.user_id
+           limit 1), false) as self_corrected`;
 
 /** cma.team_day in its own order, each correction marked when its approver is the day's person ($1, the person asked) */
 const TEAM_DAY = `select d.*,
-       d.source = 'correction' and exists (select 1 from cma.time_event e
-         where e.tenant_id = cma.current_tenant_id() and e.id = d.event_id and e.approved_by = $1::uuid) as is_self_correction
+       d.source = 'correction' and coalesce((select true from cma.time_event e
+         where e.tenant_id = cma.current_tenant_id() and e.id = d.event_id and e.approved_by = $1::uuid), false) as is_self_correction
     from cma.team_day($1::uuid, $2::date) d
    order by d.occurred_at, d.recorded_at, d.event_id`;
 
