@@ -38,8 +38,8 @@ Both failures are (a) dev's data, not (b) a regression from #324 nor (c) a verif
   rendered only when the tenant has telephony (`OutboundLive.tsx` returns nothing for `outbound` null, which
   `readCallsNow` gives without a telephony connection). Neither depends on the time of day: `cma.outbound_today_of`
   returns one row of zeros on a day without calls, so the tile is there with telephony.
-- Dev's Newco has no telephony connection: every recorded dev run of `verify:api` notes "no telephony connection in this
-  tenant" (for example `records/0009l-dev-2026-11-13/verify-api.txt`, line 321). Both elements are therefore absent in
+- Dev's Newco has no telephony connection: every dev run of `verify:api` recorded from 14 October to 13 November 2026
+  notes "no telephony connection in this tenant" (for example `records/0009l-dev-2026-11-13/verify-api.txt`, line 321). Both elements are therefore absent in
   dev, and both verifiers waited 30 s for them. They are written for mock data (their headers and RUNBOOK 5: "against a
   local mock server"), where Newco has telephony; `n07e-dev.sh` was their first run against dev's api data.
 - Not #324: local standalone builds of 3760015 and of 145009a (main before #324) in mock mode, the clock set to
@@ -47,13 +47,5 @@ Both failures are (a) dev's data, not (b) a regression from #324 nor (c) a verif
   tables, a hint on 45 report pages) on both; `verify:layout` FAIL with the same 4 problems on both (Funnel's two scroll
   containers for invest-analyst, Speed goals' status lines), none on the Live board, and no stop. #324 changes the CSP
   and `proxy.ts` only; `verify:csp`'s 14 checks passed in dev, including the after-load checks on the Live board, and
-  prod's Browser check found every page rendered with data and nothing refused.
-
-## The fix (the pull request that adds this record)
-
-`verify:theme` keeps gating. It reads the server's data mode from `/api/health`: on api data a check whose data the page
-does not hold (a person's row to open, a table, a header hint) is left out with a `note  left out on api data:` line and
-counted in its PASS line; on mock data each such absence stays a problem, and nothing waits 30 s for a missing row.
-`verify:layout` runs each part under a guard (a part that stops is a problem of that part, the run goes on), counts the
-Live board's tile before it focuses it, and on api data checks a board without telephony as its not-connected state, with
-a note. `n07e-dev.sh`'s header says what the run needs from dev's data: nothing, and the notes are to be read.
+  prod's Browser check found the six pages checked rendered with data and nothing refused. The verifiers' change that
+  follows from this is in the pull request that adds this record.

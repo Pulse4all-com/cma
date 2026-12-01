@@ -42,8 +42,9 @@
  * Needs the app running with mock sign-in and Playwright's Chromium installed
  * (npx playwright install chromium). Written for mock data, where every page holds its rows; against api data (dev,
  * tools/runners/n07e-dev.sh) a check that needs data the page does not hold (a person's row to open, a table, a header
- * hint) is left out with a "note" line, and the PASS line counts them: never a pass in silence, and in mock data every
- * such absence stays a problem (1 December 2026: dev's Newco has no telephony connection, so Calls per agent shows
+ * hint) is left out with a "note" line when the page says why (the no-access or not-found page, a not-connected or
+ * empty state), and the PASS line counts them: never a pass in silence; any other absence, and in mock data every
+ * absence, stays a problem (1 December 2026: dev's Newco has no telephony connection, so Calls per agent shows
  * "No telephony connected" and has no row to open). What a page paints is checked on either.
  */
 import { readFileSync } from "node:fs";
@@ -60,8 +61,27 @@ const provoke = process.argv.includes("--provoke");
 const dataMode = (await fetch(BASE + "/api/health").then((r) => r.json()).catch(() => null))?.data === "api" ? "api" : "mock";
 /** The checks left out on api data, each printed as a note and counted in the PASS line */
 const leftOut = [];
-/** A check whose data the page does not hold: a note on api data, a problem on mock data */
-const absent = (text) => (dataMode === "api" ? leftOut : problems).push(text);
+/**
+ * Why a page holds no data, when it says so itself: the no-access page (an identity the server lacks), the not-found
+ * page (a record it lacks), a part's not-connected state (a source the tenant lacks) or a list's empty state; else null
+ */
+async function dataState(page) {
+  if (new URL(page.url()).pathname === "/no-access") return "the no-access page";
+  return page.evaluate(() => {
+    if (document.querySelector('[data-testid="not-found-page"]')) return "the not-found page";
+    const shown = document.querySelector('main [data-testid$="not-connected"], main [data-testid$="-empty"]');
+    return shown ? shown.getAttribute("data-testid") : null;
+  });
+}
+/**
+ * A check whose data the page does not hold: a note on api data when the page says why (dataState), a problem otherwise
+ * and always on mock data, so a page that lost its table or rows for another reason still fails the gate
+ */
+async function absent(page, text) {
+  const why = dataMode === "api" ? await dataState(page) : null;
+  if (why) leftOut.push(`${text} (the page shows ${why})`);
+  else problems.push(text);
+}
 
 const palette = new Set([
   "#ffffff", "#fffdf6", "#fdfbf1", "#eaf4fc", "#e3eefd", "#9ecff5", "#3b6fb3", "#265ba4", "#2e61a6",
@@ -298,9 +318,9 @@ for (const { path, subject, start, tables, expand, noHint, cookies } of pages) {
     const person = p.locator(`[data-testid="${x}-row"] [data-testid="${x}-toggle"]`).first();
     const notLinked = p.locator(`[data-testid="${x}-not-linked"] [data-testid="${x}-toggle"]`);
     let opened = 0;
-    if (await person.count() === 0) absent(`${path} as ${subject}: no person's row to open`);
+    if (await person.count() === 0) await absent(p, `${path} as ${subject}: no person's row to open`);
     else { await person.click(); opened++; }
-    if (await notLinked.count() === 0) absent(`${path} as ${subject}: no not-linked row to open`);
+    if (await notLinked.count() === 0) await absent(p, `${path} as ${subject}: no not-linked row to open`);
     else { await notLinked.click(); opened++; }
     if (opened > 0 && await p.locator(`[data-testid="${x === "agent" ? "agent-split" : "email-agent-hours"}"]`).count() !== opened) problems.push(`${path}: the rows did not open`);
     await p.mouse.move(0, 0);
@@ -310,7 +330,7 @@ for (const { path, subject, start, tables, expand, noHint, cookies } of pages) {
   // that page is read without a hint; the other report pages must each show one
   if (path.startsWith("/reports/") && !noHint) {
     const mark = p.locator("main button[data-header-hint]").first();
-    if (await mark.count() === 0) absent(`${path} as ${subject}: no header hint to open`);
+    if (await mark.count() === 0) await absent(p, `${path} as ${subject}: no header hint to open`);
     else {
       await mark.focus();
       const hint = await p.evaluate((grey) => {
@@ -418,7 +438,7 @@ for (const { path, subject, start, tables, expand, noHint, cookies } of pages) {
       }
       return out;
     }, provoke && path === "/reports/inbound?range=month" && subject === "manager");
-    if (t.tables === 0) absent(`${path} as ${subject}: no table to check`);
+    if (t.tables === 0) await absent(p, `${path} as ${subject}: no table to check`);
     tablesChecked += t.tables;
     for (const x of t.problems) problems.push(`${path}: ${x} (7.6, 3.3)`);
   }
