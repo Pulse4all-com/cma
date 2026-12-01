@@ -39,7 +39,7 @@ run_init () {
   RUN_LOG="$RUN_REC/$1.log"
   RUN_TMP="$(mktemp -d)"
   export RUN_TMP
-  trap 'stop_run "interrupted"' INT TERM
+  trap 'stop_run "interrupted"' INT TERM HUP
   say ""
   say "== $(date +%T)  $RUN_NAME on $(git rev-parse --abbrev-ref HEAD) $(git rev-parse --short=7 HEAD), log $RUN_LOG"
 }
@@ -117,7 +117,9 @@ note () { say "-- $*"; RUN_SUMMARY+=("$(printf '%-4s %s' NOTE "$*" | cut -c1-230
 
 run_finish () {
   local el=$(( $(date +%s) - RUN_T0 )) rc
-  trap - INT TERM
+  trap - INT TERM HUP
+  # a runner's own cleanup (RUN_ON_FINISH, a function name: the dev proxy), also when it stopped
+  if [ -n "${RUN_ON_FINISH:-}" ]; then "$RUN_ON_FINISH"; fi
   say ""
   say "== $(date +%T)  SUMMARY ${RUN_NAME} (${el} s)"
   local l
@@ -147,7 +149,7 @@ end_step () {
   STEP_PID_FILE=""
 }
 
-stop_run () { trap - INT TERM; end_step; say ""; say "== $(date +%T)  STOPPED: $*"; RUN_FAILED=1; run_finish; exit 1; }
+stop_run () { trap - INT TERM HUP; end_step; say ""; say "== $(date +%T)  STOPPED: $*"; RUN_FAILED=1; run_finish; exit 1; }
 
 # The database ------------------------------------------------------------------------------------------------------
 
@@ -192,13 +194,16 @@ db_connect () {
 REGION=europe-west4
 export REGION
 
-# A gcloud write hangs while "gcloud run services proxy" runs: stop any first
+# A gcloud write hangs while "gcloud run services proxy" runs: stop any first. The pattern names the gcloud command
+# itself (gcloud, or gcloud.py as python runs it), so a shell whose command text only mentions the words is left alone
+RUN_PROXY_RE='gcloud(\.py)? run services proxy'
+export RUN_PROXY_RE
 no_run_proxy () {
-  if pgrep -f "run services proxy" >/dev/null; then
-    pkill -f "run services proxy"
+  if pgrep -f "$RUN_PROXY_RE" >/dev/null; then
+    pkill -f "$RUN_PROXY_RE"
     sleep 3
-    pgrep -f "run services proxy" >/dev/null && { pkill -KILL -f "run services proxy"; sleep 1; }
-    pgrep -f "run services proxy" >/dev/null && stop_run "a 'gcloud run services proxy' keeps running: stop it, then rerun"
+    pgrep -f "$RUN_PROXY_RE" >/dev/null && { pkill -KILL -f "$RUN_PROXY_RE"; sleep 1; }
+    pgrep -f "$RUN_PROXY_RE" >/dev/null && stop_run "a 'gcloud run services proxy' keeps running: stop it, then rerun"
     note "stopped a running 'gcloud run services proxy' (a gcloud write hangs while it runs)"
   fi
 }
