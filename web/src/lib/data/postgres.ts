@@ -597,7 +597,9 @@ type TeamRow = {
  * A self-correction (addition 0010e): a correction whose approver is the day's own person, which the database allows only
  * to a holder of workday.correct_own. Read in the same statement as the rows cma.team_hours (or cma.team_day) has already
  * permitted, under row-level security; only a day that has a correction is looked at (by the workday's unique key and
- * time_event_workday_idx). Works on a database before 0010e too: no self-correction exists there
+ * time_event_workday_idx). The test is the definition (docs/definitions.md, Self-correction): any correction whose approver
+ * is the day's person, so a withdrawal of an import batch (cma.void_import_batch, tenant.configure) by a person whose own
+ * imported days it voids is one too, as it was before 0010e. Works on a database before 0010e as well
  */
 // A scalar subquery, never exists(): the functions declare no rows (1,000 estimated), and at that estimate an exists may be
 // planned hashed, over every correction of the tenant (night N06); a scalar subquery stays one index probe per row
