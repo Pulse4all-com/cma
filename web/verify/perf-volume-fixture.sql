@@ -8,7 +8,9 @@
 -- a year of first orders with their deals, and most failed renewals closed, then the stored take of Customers → Active
 -- refreshed once); since addition 0009zf the subscription facts' inputs (a block of its own before that take, once 210 has
 -- run: the events as the app's with a renewal's store order, raw and a write time per page, purchases and migrations,
--- a catalog with its mapping, lines, billing events and observed changes, then the facts' takes refreshed once)
+-- a catalog with its mapping, lines, billing events and observed changes, then the facts' takes refreshed once); since
+-- addition 0010f the lead cohorts' store orders at prod's own scale on the dev seed's second tenant (a block of its own
+-- at the end, at x1: the plan prod's estimate chose, which the subscriptions tenant's three times hides)
 -- =============================================================================================
 -- Never for dev or prod: it refuses to run unless the session sets the local switch first, refuses a database without
 -- the dev seed, and refuses a Cloud SQL instance (the role cloudsqladmin exists there). Every id is invented (perf-…,
@@ -991,6 +993,138 @@ begin
       raise notice 'perf subscription facts of %: %', t.slug, r;
     end if;
   end loop;
+end
+$$;
+reset role;
+
+-- Addition 0010f: Lead cohorts' store orders at prod's own scale (1 December 2026). The block above holds the subscriptions
+-- tenant's store orders at three times prod's, and that hides the plan that timed Lead cohorts out in prod. The planner
+-- estimates a lead deal's window over the tenant's orders by a default share of all of them (half a percent: 70 rows in
+-- prod, 305 on this fixture's subscriptions tenant), and it chooses the window path (commerce_order_created_idx, then
+-- each order's customer looked up among the contacts) over the deal's contacts path only while that estimate is small
+-- and a contact's references look many. At three times prod's orders it never does, so 258 measured 1.1 s here while
+-- prod took 114 s. This block gives the dev seed's second tenant (pulse4all-invest, empty in the seed) lead cohorts at
+-- the scale of prod's subscriptions tenant on 1 December 2026, at x1 and not times cma.perf_multiplier (the estimate is
+-- the point): 3,000 lead deals over 364 days, 1,500 of them in the last 84 days (1,427 in the page's default span; prod:
+-- 1,514), their contacts holding a store customer id in each of three stores for two contacts of three
+-- (crm_contact_ref slots 1 to 3) and a subscription platform's id each, and 16,000 store orders over the last 120 days
+-- (10,446 in the default span), 94 % of them by those customers (prod: 5,278 orders in a lead deal's window on average,
+-- 94 % with a reference). On it 94's cma.lead_to_order_of takes prod's plan (about 40 s for the default span, Postgres
+-- on one CPU) and 264's the contacts' path (well under a second). The choice sits close to its edge: without the
+-- subscription platform's ids the planner keeps the contacts' path here as well. Local only (the guards above), ids
+-- invented (pl…), no name, address, email or phone number. Rerunnable: a second run finds its CRM connection and stops.
+-- Runs only once 120 has run (cma.lead_cohorts_of).
+set role cma_owner;
+do $$
+declare
+  v_inv uuid; v_crm uuid; v_shops uuid[] := '{}'; c uuid; i integer;
+  d date := current_date;
+  t0 timestamptz := clock_timestamp();
+  n_con integer := 6000; n_deal integer := 3000; n_recent integer := 1500; n_ord integer := 16000;
+begin
+  if coalesce(current_setting('cma.local_fixture', true), '') <> 'on' then
+    raise exception 'local fixture only: run  set cma.local_fixture = ''on''  in this session first';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'cloudsqladmin') then
+    raise exception 'this is a Cloud SQL instance (the role cloudsqladmin exists): the volume fixture is for a local database only';
+  end if;
+  if to_regprocedure('cma.lead_cohorts_of(uuid,timestamptz,timestamptz,timestamptz)') is null then
+    raise notice 'Lead cohorts not present (120 not run): no lead orders written';
+    return;
+  end if;
+  select id into v_inv from cma.tenant where slug = 'pulse4all-invest';
+  if v_inv is null then
+    raise notice 'the dev seed''s tenant pulse4all-invest is missing: no lead orders written';
+    return;
+  end if;
+  if exists (select 1 from cma.integration_connection where tenant_id = v_inv and adapter = 'perfleadcrm') then
+    raise notice 'perf lead orders already present';
+    return;
+  end if;
+
+  -- the connections, the lead pipeline and its stages; the history from 400 days back, so a year of lead deals counts
+  insert into cma.integration_connection (tenant_id, adapter, name, external_account_id, kind)
+  values (v_inv, 'perfleadcrm', 'Perf lead CRM', 'perf-lead-portal', 'crm') returning id into v_crm;
+  for i in 1 .. 3 loop
+    insert into cma.integration_connection (tenant_id, adapter, name, external_account_id, kind)
+    values (v_inv, 'perfleadshop', 'Perf lead shop ' || i, 'perf-lead-' || i || '.shop.example', 'commerce') returning id into c;
+    v_shops := v_shops || c;
+    insert into cma.commerce_store (tenant_id, connection_id, handle, name, market, currency, time_zone)
+    values (v_inv, c, 'perf-lead-' || i, 'Perf lead ' || i, 'NL', 'EUR', 'Europe/Amsterdam');
+  end loop;
+  insert into cma.connection_pipeline (tenant_id, connection_id, record_type, source_pipeline_id, label, is_counted, is_lead)
+  values (v_inv, v_crm, 'deal', 'pl-sales', 'Perf lead sales', true, true);
+  insert into cma.connection_stage (tenant_id, connection_id, record_type, source_pipeline_id, source_stage_id, label, display_order, is_closed) values
+    (v_inv, v_crm, 'deal', 'pl-sales', 'pls1', 'New', 1, false), (v_inv, v_crm, 'deal', 'pl-sales', 'pls8', 'Won', 8, true),
+    (v_inv, v_crm, 'deal', 'pl-sales', 'pls9', 'Lost', 9, true);
+  insert into cma.tenant_setting (tenant_id, key, value) values (v_inv, 'intake.start_date', (d - 400)::text)
+  on conflict (tenant_id, key) do update set value = excluded.value;
+
+  perform set_config('lock_timeout', '10s', true);
+  alter table cma.crm_contact disable trigger audit;
+  alter table cma.crm_contact_ref disable trigger audit;
+  alter table cma.crm_record disable trigger audit;
+  alter table cma.crm_association disable trigger audit;
+  alter table cma.commerce_order disable trigger audit;
+  perform set_config('lock_timeout', '0', true);
+
+  -- contacts; two of three hold a store customer id in each of the three stores (slot = store), and every contact its
+  -- subscription platform's customer id (a system without store orders here: it counts in the planner's estimate of a
+  -- contact's references, as prod's contacts' other references do; without it the planner keeps the contacts' path)
+  insert into cma.crm_contact (tenant_id, connection_id, source_system, source_id, country, source_created_at, source_updated_at)
+  select v_inv, v_crm, 'perfleadcrm', 'plc' || g, 'NL', now() - make_interval(days => 30 + g % 700), now() - make_interval(days => g % 30)
+  from generate_series(1, n_con) g;
+  insert into cma.crm_contact_ref (tenant_id, contact_id, system, slot, external_id)
+  select v_inv, k.id, 'perfleadshop', s, 'plcu' || substr(k.source_id, 4) || '-' || s
+  from cma.crm_contact k cross join generate_series(1, 3) s
+  where k.tenant_id = v_inv and k.connection_id = v_crm and substr(k.source_id, 4)::integer % 3 <> 0;
+  insert into cma.crm_contact_ref (tenant_id, contact_id, system, slot, external_id)
+  select v_inv, k.id, 'perfleadsubs', 1, 'plsu' || substr(k.source_id, 4)
+  from cma.crm_contact k where k.tenant_id = v_inv and k.connection_id = v_crm;
+
+  -- lead deals: half in the last twelve weeks (open, or closed won or lost), half over the 40 weeks before; a contact
+  -- each, a second one on every fifth
+  insert into cma.crm_record (tenant_id, connection_id, source_system, record_type, source_id, pipeline_id, stage_id, contact_source_id,
+                              is_closed, closed_at, source_created_at, source_updated_at, amount, currency)
+  select v_inv, v_crm, 'perfleadcrm', 'deal', 'pld' || g, 'pl-sales',
+         case when g % 4 = 0 then 'pls1' when g % 4 = 1 then 'pls8' else 'pls9' end,
+         'plc' || (1 + (g * 31) % n_con),
+         g % 4 <> 0, case when g % 4 <> 0 then x.created + interval '5 days' end, x.created, x.created + interval '5 days', 100 + g % 900, 'EUR'
+  from generate_series(1, n_deal) g
+  cross join lateral (select case when g <= n_recent then now() - make_interval(mins => (g * 79) % (84 * 1440))
+                                  else now() - interval '84 days' - make_interval(mins => (g * 79) % (280 * 1440)) end as created) x;
+  insert into cma.crm_association (tenant_id, connection_id, from_type, from_id, to_type, to_id, source_changed_at)
+  select v_inv, v_crm, 'deal', r.source_id, 'contact', r.contact_source_id, r.source_created_at
+  from cma.crm_record r where r.tenant_id = v_inv and r.connection_id = v_crm and r.record_type = 'deal'
+  union all
+  select v_inv, v_crm, 'deal', r.source_id, 'contact', 'plc' || (1 + (substr(r.source_id, 4)::integer * 7) % n_con), r.source_created_at
+  from cma.crm_record r where r.tenant_id = v_inv and r.connection_id = v_crm and r.record_type = 'deal' and substr(r.source_id, 4)::integer % 5 = 0
+    and 'plc' || (1 + (substr(r.source_id, 4)::integer * 7) % n_con) <> r.contact_source_id;
+
+  -- store orders over the last 120 days across the three stores: 94 % by a referenced customer (a contact holding a
+  -- reference, the customer id of the order's store), 6 % by a customer no contact holds; a test, a cancelled and a
+  -- deleted one now and then
+  insert into cma.commerce_order (tenant_id, connection_id, source_system, source_id, order_name, customer_source_id, source_created_at, processed_at,
+                                  is_test, cancelled_at, source_deleted_at, currency, total_amount, financial_status, fulfillment_status, order_kind)
+  select v_inv, v_shops[1 + g % 3], 'perfleadshop', 'plo' || g, '#L' || g,
+         case when g % 50 < 3 then 'plguest' || g else 'plcu' || x.contact || '-' || (1 + g % 3) end,
+         now() - make_interval(mins => (g * 433) % (120 * 1440)), now() - make_interval(mins => (g * 433) % (120 * 1440)),
+         g % 500 = 0, case when g % 400 = 7 then now() end, case when g % 450 = 9 then now() end,
+         'EUR', 20 + g % 80, 'paid', 'fulfilled', (array['first', 'repeat', 'renewal'])[1 + g % 3]
+  from generate_series(1, n_ord) g
+  cross join lateral (select 3 * ((g * 7919) % (n_con / 3)) + 1 + g % 2 as contact) x;
+
+  perform set_config('lock_timeout', '10s', true);
+  alter table cma.crm_contact enable trigger audit;
+  alter table cma.crm_contact_ref enable trigger audit;
+  alter table cma.crm_record enable trigger audit;
+  alter table cma.crm_association enable trigger audit;
+  alter table cma.commerce_order enable trigger audit;
+  perform set_config('lock_timeout', '0', true);
+  analyze cma.crm_contact, cma.crm_contact_ref, cma.crm_record, cma.crm_association, cma.commerce_order, cma.integration_connection,
+          cma.commerce_store, cma.connection_pipeline, cma.connection_stage;
+  raise notice 'perf lead orders of pulse4all-invest written in % s: % contacts, % deals (% in the last twelve weeks), % orders',
+    round(extract(epoch from clock_timestamp() - t0), 1), n_con, n_deal, n_recent, n_ord;
 end
 $$;
 reset role;

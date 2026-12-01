@@ -13,7 +13,8 @@
 --      caller's rights, the readers' function definer, the owner's, its search path pinned with pg_temp last, the
 --      readers' only, and 0008y's reads with the scope gone; the reader view's exact columns, with no name, address,
 --      email, phone, hash or raw; the three settings in the catalog; the calls, the orders and the window each written
---      once (cma.lead_calls_of over cma.deal_calls_of, cma.lead_to_order_of over cma.contact_store_orders_of, the
+--      once (cma.lead_calls_of over cma.deal_calls_of, cma.lead_to_order_of over cma.contact_store_orders_of or, from
+--      0010f on (264), with its store-order filters, the
 --      reads over cma.sales_deals_of and cma.deal_attempts_of); the message's withdrawal columns, trigger and grants,
 --      cma_read.message, the permission on the default ladder's admin role of every tenant; nothing twice
 --   B  attempts, on two throwaway tenants (Europe/Amsterdam; intake from 1 September 2026; pre-window 10 minutes;
@@ -207,6 +208,7 @@ declare
   v_provoke boolean := current_setting('verify.provoke')::boolean;
   v_bad     text;
   v_fn      text;
+  v_txt     text;
 begin
   if not current_setting('verify.is_dev')::boolean then
     return;
@@ -293,13 +295,14 @@ begin
     case when v_bad = 'attempts.source:text:telephony:telephony|crm attempts.speed_buckets_business_minutes:text:5,15,60,240,1440:- calls.conversation_min_talk_seconds:integer:30:-'
           and not v_provoke then 'PASS' else 'FAIL' end, v_bad);
 
-  -- A5. written once: the calls (cma.lead_calls_of over cma.deal_calls_of), the store orders (cma.lead_to_order_of and the
-  --     window over cma.contact_store_orders_of), the window over cma.counted_deals_of, the attempts over cma.deal_calls_of,
-  --     the definition and one deal's attempts over the window and the attempts; 0007d's business time reused
+  -- A5. written once: the calls (cma.lead_calls_of over cma.deal_calls_of), the store orders (the window over
+  --     cma.contact_store_orders_of; cma.lead_to_order_of reads the orders itself since 0010f, 264, driven from the deal's
+  --     contacts, with that function's filters, which this check finds in both), the window over cma.counted_deals_of,
+  --     the attempts over cma.deal_calls_of, the definition and one deal's attempts over the window and the attempts;
+  --     0007d's business time reused
   v_bad := '';
   foreach v_fn in array array[
     'cma.lead_calls_of(uuid,uuid,text,text,text[],timestamptz)|cma\.deal_calls_of\(',
-    'cma.lead_to_order_of(uuid,timestamptz,timestamptz)|cma\.contact_store_orders_of\(',
     'cma.sales_deals_of(uuid,timestamptz,timestamptz,timestamptz)|cma\.counted_deals_of\(',
     'cma.sales_deals_of(uuid,timestamptz,timestamptz,timestamptz)|cma\.contact_store_orders_of\(',
     'cma.deal_attempts_of(uuid,uuid,text,text,text[],timestamptz,timestamptz,text,integer)|cma\.deal_calls_of\(',
@@ -311,9 +314,31 @@ begin
       v_bad := v_bad || split_part(v_fn, '|', 1) || ' does not read ' || split_part(v_fn, '|', 2) || '; ';
     end if;
   end loop;
-  if (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_calls_of(uuid,uuid,text,text,text[],timestamptz)')) ~ 'cma\.crm_call\M'
-     or (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_to_order_of(uuid,timestamptz,timestamptz)')) ~ 'cma\.commerce_order\M' then
+  if (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_calls_of(uuid,uuid,text,text,text[],timestamptz)')) ~ 'cma\.crm_call\M' then
     v_bad := v_bad || 'a rule written twice; ';
+  end if;
+  -- lead to order: before 0010f over cma.contact_store_orders_of; from 0010f on every predicate of that function's join
+  -- on the orders (its aliases dropped, p_tenant_id read as tenant_id) also in lead to order's probe, read from both
+  -- bodies (as 265's S2), so a filter added to one later fails here until the other has it too
+  if (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_to_order_of(uuid,timestamptz,timestamptz)')) !~ 'cma\.contact_store_orders_of\(' then
+    with src as (
+      select (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.contact_store_orders_of(uuid)')) as cs,
+             (select p.prosrc from pg_proc p where p.oid = to_regprocedure('cma.lead_to_order_of(uuid,timestamptz,timestamptz)')) as lo
+    ),
+    rule as (
+      select k.side, regexp_replace(regexp_replace(btrim(x), '\m\w+\.(\w+)', '\1', 'g'), '\mp_tenant_id\M', 'tenant_id', 'g') as r
+      from src
+      cross join lateral (values ('cs', substring(regexp_replace(src.cs, '\s+', ' ', 'g') from 'cma\.commerce_order co (.*)$')),
+                                 ('lo', substring(regexp_replace(src.lo, '\s+', ' ', 'g')
+                                                  from 'from cma\.commerce_order co (.*?) order by co\.source_created_at'))) k(side, txt)
+      cross join lateral regexp_split_to_table(k.txt, '(^| )(and|on|where) ') x
+      where x ~ '\mco\.'
+    )
+    select case when (select count(distinct r) from rule where side = 'cs') < 7 then 'the store-order rule not found; '
+                else coalesce('the store-order rule differs (' || string_agg(distinct c.r, '; ') || '); ', '') end
+      into v_txt
+    from (select r from rule where side = 'cs' except select r from rule where side = 'lo') c;
+    v_bad := v_bad || coalesce(v_txt, '');
   end if;
   insert into verify_0008z values (5, 'A5 the calls, the store orders and the window each written once; 0007d''s business time reused',
     case when v_bad = '' and not v_provoke then 'PASS' else 'FAIL' end, v_bad);
