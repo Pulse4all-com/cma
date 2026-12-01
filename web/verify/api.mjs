@@ -34,7 +34,9 @@
  * attempts, the attempted and outcome filters, withdrawing the run's message (the admin; dev data) and Welcome on open,
  * and since addition 0008zv a Live board per contact-center organisation (Newco's people only, ?organisation=, the API's
  * 404 and the page's not-found of an unflagged key, /live/board opening Newco's board; needs 140 and seed 02 run again),
- * and since addition 0009g Remove day on the day the run added (needs 162; the day is removed again each run).
+ * and since addition 0009g Remove day on the day the run added (needs 162; the day is removed again each run), and since
+ * addition 0010e the own day: the admin (workday.correct_own) adds and removes a day of their own more than 400 days back
+ * (needs 262; the day is removed again each run), a manager's own day refused.
  */
 const BASE = process.env.BASE ?? "http://localhost:8080";
 const PROVOKE = process.argv.includes("--provoke");
@@ -434,6 +436,51 @@ expect("remove day voids the whole day and leaves team hours",
   [404, "a day", true, false, 1]);
 const removedAgain = await removeDay(SUPERVISOR, meA.userId, freeDate, aRemoval);
 expect("a removed day cannot be removed again", [removedAgain.status, removedAgain.body?.error?.code], [409, "day_removed"], [200, null]);
+
+// ---- Own day (workday.correct_own, addition 0010e), 5 checks ----------------------------------
+// The admin holds workday.correct_own (the default ladder gives it to the admin only) and corrects and removes their own
+// day: Add day on the admin's first free date more than 400 days back, then Remove day, the admin their own approver and
+// the day marked Self-corrected in Team hours and in the day's history. The manager and the supervisor hold workday.team
+// without it: their own day is refused as before (the supervisor's two checks above). The next run finds the date free
+// again (a removed day is not listed) and enters it anew on the same day row, its history kept (dev data).
+const meOwnAdmin = (await get(ADMIN, "/api/v1/me")).body?.data;
+const meOwnManager = (await get(MANAGER, "/api/v1/me")).body?.data;
+expect("a manager does not correct their own day",
+  (await correct(MANAGER, meOwnManager?.userId, daysAgo(1), {
+    reason: "Verifier check (dev)", changes: [{ kind: "start", statusKey: defaultStatus?.key, at: `${daysAgo(1)}T08:00:00Z` }],
+  })).status, 403, 200);
+let ownFree = null;
+for (let k = 0; k < 10 && !ownFree; k++) {
+  const newest = 400 + k * 92;
+  const taken = new Set(((await teamHours(ADMIN, daysAgo(newest + 91), daysAgo(newest), meOwnAdmin?.userId)).body?.data?.days ?? [])
+    .map((d) => d.date));
+  for (let i = 0; i < 92 && !ownFree; i++) if (!taken.has(daysAgo(newest + i))) ownFree = daysAgo(newest + i);
+}
+const ownAdded = await correct(ADMIN, meOwnAdmin?.userId, ownFree, {
+  reason: "Verifier: an admin's own test day (dev)",
+  changes: [
+    { kind: "start", statusKey: defaultStatus?.key, at: `${ownFree}T08:00:00Z` },
+    { kind: "end", at: `${ownFree}T09:00:00Z` },
+  ],
+});
+const ownEvents = ownAdded.body?.data?.events ?? [];
+expect("an admin adds their own day, self-corrected",
+  [ownAdded.status, ownAdded.body?.data?.day?.status, ownAdded.body?.data?.day?.selfCorrected,
+   ownEvents.filter((e) => e.source === "correction").every((e) => e.isSelfCorrection), ownEvents.length > 0],
+  [200, "ended", true, true, true],
+  [403, null, false, false, false]);
+const ownRow = ((await teamHours(ADMIN, ownFree, ownFree, meOwnAdmin?.userId)).body?.data?.days ?? [])[0] ?? null;
+expect("team hours mark the admin's own day self-corrected", [ownRow?.hasCorrection, ownRow?.selfCorrected], [true, true], [true, false]);
+const ownRemoved = await removeDay(ADMIN, meOwnAdmin?.userId, ownFree, { reason: "Verifier: an admin removes their own test day (dev)" });
+const ownVoids = (ownRemoved.body?.data?.events ?? []).filter((e) => e.kind === "void");
+expect("an admin removes their own day, self-corrected",
+  [ownRemoved.status, ownRemoved.body?.data?.day ?? null, ownVoids.length > 0, ownVoids.every((e) => e.isSelfCorrection),
+   ((await teamHours(ADMIN, ownFree, ownFree, meOwnAdmin?.userId)).body?.data?.days ?? []).length],
+  [200, null, true, true, 0],
+  [403, "a day", false, false, 1]);
+expect("another person's correction is not self-corrected",
+  [(added.body?.data?.events ?? []).some((e) => e.isSelfCorrection), added.body?.data?.day?.selfCorrected],
+  [false, false], [true, true]);
 
 // ---- no past day open ----------------------------------------------------------------------
 // After the closing above, no past day may be open, and every past day must count its exact

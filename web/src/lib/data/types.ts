@@ -185,6 +185,11 @@ export interface TeamDay {
   isCapped: boolean;
   needsCorrection: boolean;
   hasCorrection: boolean;
+  /**
+   * A self-correction (addition 0010e): a correction of this day whose approver is the day's own person, which only a
+   * holder of workday.correct_own can make. The Self-corrected chip on Team hours
+   */
+  selfCorrected: boolean;
   /** Sessions of the day (addition 0008zp): startedAt is the first one's start, endedAt the last one's end */
   sessions: number;
 }
@@ -225,6 +230,8 @@ export interface TimeEvent {
   supersedes: string | null;
   reason: string | null;
   approvedByName: string | null;
+  /** A correction whose approver is the day's own person (a self-correction, addition 0010e); false for every other row */
+  isSelfCorrection: boolean;
   /** False once a later correction replaced or voided it, and for the void row itself */
   isEffective: boolean;
   /** The hours market a start or status event was booked under (addition 0009zo); null: no market, and on an end or a void */
@@ -4776,13 +4783,14 @@ export interface CmaData {
   getTeamDay(me: Principal, userId: string, date: DateKey): Promise<TeamDayDetail>;
   /**
    * Corrects one person's day in one transaction (cma.correct_workday); on a date without a day
-   * this is Add day. The caller is the approver. Own day CMA06, unknown person or status CMA02,
+   * this is Add day. The caller is the approver. Own day CMA06 without workday.correct_own (addition 0010e), unknown person or status CMA02,
    * invalid edit CMA04. Answers the day as it now stands.
    */
   correctWorkday(me: Principal, userId: string, date: DateKey, correction: Correction): Promise<TeamDayDetail>;
   /**
    * Remove day (cma.remove_workday, addition 0009g): voids every effective event of one person's day in one
-   * correction with the reason; the caller is the approver. Without workday.team or on one's own day CMA06, no
+   * correction with the reason; the caller is the approver. Without workday.team, or on one's own day without
+   * workday.correct_own (addition 0010e), CMA06; no
    * day CMA02, a reason outside 3 to 500 characters CMA04; a day already removed or still open CMA04 with the
    * message of REMOVE_REFUSAL (lib/corrections). Answers the day as it now stands: day null, every event kept.
    */
