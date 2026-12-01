@@ -39,8 +39,12 @@
  *       off-palette element in capitals and a stray font, greys out one hint panel and sets one Inbound table
  *       back to line-height 1.6, expect FAIL, exit 1
  *
- * Needs the app running in mock mode and Playwright's Chromium installed
- * (npx playwright install chromium).
+ * Needs the app running with mock sign-in and Playwright's Chromium installed
+ * (npx playwright install chromium). Written for mock data, where every page holds its rows; against api data (dev,
+ * tools/runners/n07e-dev.sh) a check that needs data the page does not hold (a person's row to open, a table, a header
+ * hint) is left out with a "note" line, and the PASS line counts them: never a pass in silence, and in mock data every
+ * such absence stays a problem (1 December 2026: dev's Newco has no telephony connection, so Calls per agent shows
+ * "No telephony connected" and has no row to open). What a page paints is checked on either.
  */
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -52,6 +56,12 @@ async function settle(page) {
 
 const BASE = process.env.BASE ?? "http://localhost:8080";
 const provoke = process.argv.includes("--provoke");
+// The server's data mode from its health answer: mock unless it says api (a server that does not answer fails below)
+const dataMode = (await fetch(BASE + "/api/health").then((r) => r.json()).catch(() => null))?.data === "api" ? "api" : "mock";
+/** The checks left out on api data, each printed as a note and counted in the PASS line */
+const leftOut = [];
+/** A check whose data the page does not hold: a note on api data, a problem on mock data */
+const absent = (text) => (dataMode === "api" ? leftOut : problems).push(text);
 
 const palette = new Set([
   "#ffffff", "#fffdf6", "#fdfbf1", "#eaf4fc", "#e3eefd", "#9ecff5", "#3b6fb3", "#265ba4", "#2e61a6",
@@ -282,10 +292,17 @@ for (const { path, subject, start, tables, expand, noHint, cookies } of pages) {
   // Calls per agent: open the first person's row and the not-linked row, so their splits are checked too
   if (expand) {
     // Email per agent (addition 0008t): the same with its own row names and the hours per person
+    // a row is there only when the period holds that person's calls or email: never waited for (a click on a missing
+    // row waited 30 s and stopped the run in dev, 1 December 2026), counted first
     const x = path.startsWith("/reports/email-per-agent") ? "email-agent" : "agent";
-    await p.locator(`[data-testid="${x}-toggle"]`).first().click();
-    await p.locator(`[data-testid="${x}-not-linked"] [data-testid="${x}-toggle"]`).click();
-    if (await p.locator(`[data-testid="${x === "agent" ? "agent-split" : "email-agent-hours"}"]`).count() !== 2) problems.push(`${path}: the rows did not open`);
+    const person = p.locator(`[data-testid="${x}-row"] [data-testid="${x}-toggle"]`).first();
+    const notLinked = p.locator(`[data-testid="${x}-not-linked"] [data-testid="${x}-toggle"]`);
+    let opened = 0;
+    if (await person.count() === 0) absent(`${path} as ${subject}: no person's row to open`);
+    else { await person.click(); opened++; }
+    if (await notLinked.count() === 0) absent(`${path} as ${subject}: no not-linked row to open`);
+    else { await notLinked.click(); opened++; }
+    if (opened > 0 && await p.locator(`[data-testid="${x === "agent" ? "agent-split" : "email-agent-hours"}"]`).count() !== opened) problems.push(`${path}: the rows did not open`);
     await p.mouse.move(0, 0);
   }
   // A report page: open one header hint by keyboard focus, so the panel is painted when the colours
@@ -293,7 +310,7 @@ for (const { path, subject, start, tables, expand, noHint, cookies } of pages) {
   // that page is read without a hint; the other report pages must each show one
   if (path.startsWith("/reports/") && !noHint) {
     const mark = p.locator("main button[data-header-hint]").first();
-    if (await mark.count() === 0) problems.push(`${path}: no header hint to open`);
+    if (await mark.count() === 0) absent(`${path} as ${subject}: no header hint to open`);
     else {
       await mark.focus();
       const hint = await p.evaluate((grey) => {
@@ -401,7 +418,7 @@ for (const { path, subject, start, tables, expand, noHint, cookies } of pages) {
       }
       return out;
     }, provoke && path === "/reports/inbound?range=month" && subject === "manager");
-    if (t.tables === 0) problems.push(`${path}: no table to check`);
+    if (t.tables === 0) absent(`${path} as ${subject}: no table to check`);
     tablesChecked += t.tables;
     for (const x of t.problems) problems.push(`${path}: ${x} (7.6, 3.3)`);
   }
@@ -411,6 +428,8 @@ await b.close();
 if (hintsChecked < 5) problems.push(`only ${hintsChecked} report pages showed a header hint, expected 5`);
 
 const unique = [...new Set(problems)];
+for (const x of leftOut) console.log(`note  left out on api data: ${x}`);
 for (const x of unique) console.log("  " + x);
-console.log(unique.length === 0 ? `theme: PASS (${pages.length} pages, palette incl. chart fills, Montserrat, heading and body colours, no capitals by CSS, ${tablesChecked} tables per 7.6 and 3.3, a header hint open on ${hintsChecked} report pages${hintsSkipped.length ? `; not on ${hintsSkipped.join(", ")}, where an alert dialog holds the focus` : ""})` : `theme: FAIL (${unique.length} problems)`);
+const onData = dataMode === "api" ? `, on api data with ${leftOut.length} checks left out (the notes above)` : "";
+console.log(unique.length === 0 ? `theme: PASS (${pages.length} pages${onData}, palette incl. chart fills, Montserrat, heading and body colours, no capitals by CSS, ${tablesChecked} tables per 7.6 and 3.3, a header hint open on ${hintsChecked} report pages${hintsSkipped.length ? `; not on ${hintsSkipped.join(", ")}, where an alert dialog holds the focus` : ""})` : `theme: FAIL (${unique.length} problems)`);
 process.exit(unique.length === 0 ? 0 : 1);

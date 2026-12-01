@@ -133,6 +133,19 @@ const outDir = process.env.OUT_DIR ?? mkdtempSync(join(tmpdir(), "cma-layout-"))
 mkdirSync(outDir, { recursive: true });
 
 const problems = [];
+// The server's data mode from its health answer (mock unless it says api). Written for mock data; on api data (dev,
+// tools/runners/n07e-dev.sh) the Live board's telephony is taken from the page, and a board without it is checked as the
+// not-connected state with a "note" line (1 December 2026: dev's Newco has no telephony connection)
+const dataMode = (await fetch(BASE + "/api/health").then((r) => r.json()).catch(() => null))?.data === "api" ? "api" : "mock";
+/** What api data left out, each printed as a note before the verdict */
+const leftOut = [];
+/**
+ * One part of the run: an exception (a locator that waits 30 s for an element the data does not hold, as the Live
+ * board's tile hint did in dev on 1 December 2026) is a problem of that part, and the run goes on to the next part
+ */
+async function part(name, run) {
+  try { await run(); } catch (e) { problems.push(`${name}: stopped: ${String(e?.message ?? e).split("\n")[0]}`); }
+}
 /**
  * The mock's urgent fixture message pops up for every identity but the first one to poll the inbox, and
  * its dialog holds the focus, so a header hint could never open on a fresh server for the others (seen on
@@ -1495,7 +1508,8 @@ async function expectLiveBoard() {
   // part of the board as before; the invest analyst's tenant has no contact center, so no Live group and /live/board shows
   // the not-found page (a soft 404 behind the board's loading boundary, Martin, 5 November 2026; a tenant without
   // telephony still says so on Reports → Inbound, expectReports)
-  for (const [subject, telephony] of [["supervisor", true], ["manager", true], ["admin", true], ["analyst", true], ["invest-analyst", "none"], ["agent-one", null]]) {
+  for (const [subject, expected] of [["supervisor", true], ["manager", true], ["admin", true], ["analyst", true], ["invest-analyst", "none"], ["agent-one", null]]) {
+    let telephony = expected;
     const ctx = await b.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { "x-cma-mock-subject": subject } });
     const p = await ctx.newPage();
     await p.goto(BASE + "/live/board");
@@ -1515,6 +1529,11 @@ async function expectLiveBoard() {
       continue;
     }
     if (new URL(p.url()).pathname !== "/live/newco") problems.push(`${subject} /live/board: opened ${new URL(p.url()).pathname}, expected Newco's board /live/newco`);
+    // api data: a board that says "No telephony connected" is checked as that state (no outbound tiles), with a note
+    if (dataMode === "api" && telephony && await p.locator('[data-testid="inbound-not-connected"]').count() > 0) {
+      leftOut.push(`${subject} /live/board: no telephony connection in this server's data, so the board's telephony checks are left out and its not-connected state is checked`);
+      telephony = false;
+    }
     if (provoke && subject === "supervisor") await p.evaluate(() => { const t = document.querySelector('[data-testid="inbound-tiles"]'); if (t) t.style.width = "2400px"; });
     // --provoke puts Missed, not called back back above the team (where it sat before 0008z)
     if (provoke && subject === "analyst") await p.evaluate(() => { const m = document.querySelector('[data-testid="missed-live"]'); const t = document.querySelector('[data-testid="inbound-live"]'); if (m && t) t.after(m); });
@@ -1583,15 +1602,16 @@ async function expectLiveBoard() {
     if (telephony && (m.scopes.length !== 4 || !m.scopes.every((x) => x.includes("Newco")))) problems.push(`${subject} /live/board: ${m.scopes.length} captions on the call parts and the follow-up strip naming Newco, expected 4`);
     if (telephony) {
       const mark = p.locator('[data-testid="outbound-talkAvg"] button[data-header-hint]');
-      await mark.focus();
-      const h = await p.evaluate(() => {
+      // counted first: a missing tile is a problem, never a 30 s wait that stops the run
+      const h = await mark.count() === 0 ? "none" : await mark.focus().then(() => p.evaluate(() => {
         const m = document.activeElement;
         const panel = m && document.getElementById(m.getAttribute("aria-describedby") ?? "");
         if (!panel || panel.hidden || getComputedStyle(panel).visibility !== "visible") return null;
         const r = panel.getBoundingClientRect();
         return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight;
-      });
-      if (h === null) problems.push(`${subject} /live/board: the tile's hint does not show on focus`);
+      }));
+      if (h === "none") problems.push(`${subject} /live/board: no Average talk time tile with its hint under Outbound today`);
+      else if (h === null) problems.push(`${subject} /live/board: the tile's hint does not show on focus`);
       else if (!h) problems.push(`${subject} /live/board: the tile's hint leaves the viewport`);
     }
     if (telephony) {
@@ -3948,43 +3968,44 @@ async function expectWelcomeOnOpen() {
   }
 }
 
-await expectShell(1280, 800);
-await expectShell(1920, 1080);
-await expectNavigation();
-await expectFrame();
-await expectAccordion();
-await expectNoWrappedMarks();
-await expectReports();
-await expectLiveBoard();
-await expectFrameFixed();
-await expectCalls();
-await expectForms();
-await expectEmail();
-await expectFirstOrders();
-await expectAttempts();
-await expectFunnel();
-await expectInstalledBaseModels();
-await expectAsOfTyping();
-await expectHistoryStartTyping();
-await expectTeamHoursDutch();
-await expectFleetManagement();
-await expectSpeedGoals();
-await expectNoPlanB();
-await expectWelcomeOnOpen();
-await expectFiltersPending();
-await expectCampaigns();
-await expectActiveLayers();
-await expectDashboardParts();
-await expectCallbacks();
-await expectIntakeConfiguration();
-await expectInvitations();
-await expectIrreversibleConfirmations();
-await expectFit();
+await part("expectShell(1280, 800)", () => expectShell(1280, 800));
+await part("expectShell(1920, 1080)", () => expectShell(1920, 1080));
+await part("expectNavigation", () => expectNavigation());
+await part("expectFrame", () => expectFrame());
+await part("expectAccordion", () => expectAccordion());
+await part("expectNoWrappedMarks", () => expectNoWrappedMarks());
+await part("expectReports", () => expectReports());
+await part("expectLiveBoard", () => expectLiveBoard());
+await part("expectFrameFixed", () => expectFrameFixed());
+await part("expectCalls", () => expectCalls());
+await part("expectForms", () => expectForms());
+await part("expectEmail", () => expectEmail());
+await part("expectFirstOrders", () => expectFirstOrders());
+await part("expectAttempts", () => expectAttempts());
+await part("expectFunnel", () => expectFunnel());
+await part("expectInstalledBaseModels", () => expectInstalledBaseModels());
+await part("expectAsOfTyping", () => expectAsOfTyping());
+await part("expectHistoryStartTyping", () => expectHistoryStartTyping());
+await part("expectTeamHoursDutch", () => expectTeamHoursDutch());
+await part("expectFleetManagement", () => expectFleetManagement());
+await part("expectSpeedGoals", () => expectSpeedGoals());
+await part("expectNoPlanB", () => expectNoPlanB());
+await part("expectWelcomeOnOpen", () => expectWelcomeOnOpen());
+await part("expectFiltersPending", () => expectFiltersPending());
+await part("expectCampaigns", () => expectCampaigns());
+await part("expectActiveLayers", () => expectActiveLayers());
+await part("expectDashboardParts", () => expectDashboardParts());
+await part("expectCallbacks", () => expectCallbacks());
+await part("expectIntakeConfiguration", () => expectIntakeConfiguration());
+await part("expectInvitations", () => expectInvitations());
+await part("expectIrreversibleConfirmations", () => expectIrreversibleConfirmations());
+await part("expectFit", () => expectFit());
 // --provoke also demands the app below the floor
-if (provoke) await expectShell(FIT_FLOOR_PX - 1, 800);
-await expectGate(FIT_FLOOR_PX - 1, 800);
+if (provoke) await part("expectShell(FIT_FLOOR_PX - 1, 800)", () => expectShell(FIT_FLOOR_PX - 1, 800));
+await part("expectGate(FIT_FLOOR_PX - 1, 800)", () => expectGate(FIT_FLOOR_PX - 1, 800));
 await b.close();
 
+for (const x of leftOut) console.log(`note  left out on api data: ${x}`);
 for (const x of problems) console.log("  " + x);
-console.log(problems.length === 0 ? `layout: PASS (1280, 1920, the fit at ${FIT_WIDTHS.join(", ")} on Welcome and ${FIT_PAGES.manager.length + FIT_PAGES.admin.length} pages (zoom, the ${DESIGN_WIDTH_PX} px layout, no sideways scroll, the grids as at ${DESIGN_WIDTH_PX}, the Follow-up link column, the week bar, the Invite dialog, the frame fixed, a hint next to its mark, without JavaScript, a resize, print at A4), the gate at ${FIT_FLOOR_PX - 1} with its words, Welcome, the shift line, navigation, the Configuration group and My account for 6 identities, the three intake reports, Inbound and the Intake row with a header hint open, Intake and Inbound inside their cards, no text on Light Blue or Soft Rose, the Live board for 6 identities, Calls and Calls per agent for 7 identities (the per-agent page for performance.team only, the opened rows and the tag table inside their cards, Enter and Down, the deltas like for like and none before the telephony history), Forms for 7 identities (the keycaps, the four tiles, the forms table and the answers inside their cards, the deltas like for like and none before the forms history), Email and Email per agent for 7 identities (the per-person page for performance.team with the tenant's switch, not found without it, the keycaps, the tables inside their cards, Enter and Down, No email connected), First orders and Orders per person for 7 identities (the per-person page for performance.team with the tenant's switch, not found without it, the keycaps, the four tiles, the level bars, History from in Muted, every grouping and the tables inside their cards, No orders connected), Attempts per deal and Attempts per agent for 7 identities (the per-agent page for performance.team with the tenant's switch, not found without it, the keycaps K, P, A, O, the six tiles, every grouping and the tables inside their cards, the right-most hint inside the viewport, a deal's row opened by Enter and closed by Esc), Funnel and Cancellations for 7 identities (after Attempts in the rail, deals per person for performance.team with the tenant's switch, the keycaps K, P, S, G and X, ten and four tiles, by week and by day, the tables inside their cards), Welcome on open for 2 identities (a fresh sign-in on a deep link lands on /, a deep link while signed in opens), the Live board's last section, Callbacks kept on Follow-up and the Dashboard for 5 identities (the weeks for reports.view or performance.team, per person for performance.team, inside their cards, No callback type set), Campaign monitoring for 7 identities (the journeys' cards inside the main area, the archived one absent, a journey's Muted banner, seven dashed placeholders with the drill-down locked, the prerequisites unticked, no figure, the breadcrumbs, archived and unknown not found, no journeys in words), Sources with its form categories (every table inside its card), Markets and Alert rules, People with Invitations and the Invite dialog for the admin and the manager, /invite open, another account, expired, invalid and another business line, the irreversible confirmations on Lines (with the stored-calls count, loading and failed), Teams and the planner and End workday opening on its confirm button, the rail folded by cookie and by W, the rail as an accordion (one group open, the cookie on the server, a click closing it, the letter, the folded rail, the retired cookies expired, the digit keys and the pill with every group closed), no info mark wrapped apart on Follow-up and Attempts at 1440, the hints hidden by cookie and shown by ?, aria-keyshortcuts, the frame fixed to the viewport (the Live board, Speed to lead and Follow-up at 1280 and 1920 scroll in main only, the rail at 1280x600 on its own), breadcrumbs on 11 pages, preview as role for the admin and ignored for 2 others, the roster's week bar, the reviews history start saved once after typing it digit by digit, Team hours in Dutch with a custom range inside its card, no Plan B on Welcome for 3 identities; screenshots in ${outDir})` : `layout: FAIL (${problems.length} problems; screenshots in ${outDir})`);
+console.log(problems.length === 0 ? `layout: PASS (${dataMode === "api" ? `on api data with ${leftOut.length} checks left out (the notes above); ` : ""}1280, 1920, the fit at ${FIT_WIDTHS.join(", ")} on Welcome and ${FIT_PAGES.manager.length + FIT_PAGES.admin.length} pages (zoom, the ${DESIGN_WIDTH_PX} px layout, no sideways scroll, the grids as at ${DESIGN_WIDTH_PX}, the Follow-up link column, the week bar, the Invite dialog, the frame fixed, a hint next to its mark, without JavaScript, a resize, print at A4), the gate at ${FIT_FLOOR_PX - 1} with its words, Welcome, the shift line, navigation, the Configuration group and My account for 6 identities, the three intake reports, Inbound and the Intake row with a header hint open, Intake and Inbound inside their cards, no text on Light Blue or Soft Rose, the Live board for 6 identities, Calls and Calls per agent for 7 identities (the per-agent page for performance.team only, the opened rows and the tag table inside their cards, Enter and Down, the deltas like for like and none before the telephony history), Forms for 7 identities (the keycaps, the four tiles, the forms table and the answers inside their cards, the deltas like for like and none before the forms history), Email and Email per agent for 7 identities (the per-person page for performance.team with the tenant's switch, not found without it, the keycaps, the tables inside their cards, Enter and Down, No email connected), First orders and Orders per person for 7 identities (the per-person page for performance.team with the tenant's switch, not found without it, the keycaps, the four tiles, the level bars, History from in Muted, every grouping and the tables inside their cards, No orders connected), Attempts per deal and Attempts per agent for 7 identities (the per-agent page for performance.team with the tenant's switch, not found without it, the keycaps K, P, A, O, the six tiles, every grouping and the tables inside their cards, the right-most hint inside the viewport, a deal's row opened by Enter and closed by Esc), Funnel and Cancellations for 7 identities (after Attempts in the rail, deals per person for performance.team with the tenant's switch, the keycaps K, P, S, G and X, ten and four tiles, by week and by day, the tables inside their cards), Welcome on open for 2 identities (a fresh sign-in on a deep link lands on /, a deep link while signed in opens), the Live board's last section, Callbacks kept on Follow-up and the Dashboard for 5 identities (the weeks for reports.view or performance.team, per person for performance.team, inside their cards, No callback type set), Campaign monitoring for 7 identities (the journeys' cards inside the main area, the archived one absent, a journey's Muted banner, seven dashed placeholders with the drill-down locked, the prerequisites unticked, no figure, the breadcrumbs, archived and unknown not found, no journeys in words), Sources with its form categories (every table inside its card), Markets and Alert rules, People with Invitations and the Invite dialog for the admin and the manager, /invite open, another account, expired, invalid and another business line, the irreversible confirmations on Lines (with the stored-calls count, loading and failed), Teams and the planner and End workday opening on its confirm button, the rail folded by cookie and by W, the rail as an accordion (one group open, the cookie on the server, a click closing it, the letter, the folded rail, the retired cookies expired, the digit keys and the pill with every group closed), no info mark wrapped apart on Follow-up and Attempts at 1440, the hints hidden by cookie and shown by ?, aria-keyshortcuts, the frame fixed to the viewport (the Live board, Speed to lead and Follow-up at 1280 and 1920 scroll in main only, the rail at 1280x600 on its own), breadcrumbs on 11 pages, preview as role for the admin and ignored for 2 others, the roster's week bar, the reviews history start saved once after typing it digit by digit, Team hours in Dutch with a custom range inside its card, no Plan B on Welcome for 3 identities; screenshots in ${outDir})` : `layout: FAIL (${problems.length} problems; screenshots in ${outDir})`);
 process.exit(problems.length === 0 ? 0 : 1);

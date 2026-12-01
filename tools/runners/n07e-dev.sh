@@ -10,6 +10,15 @@
 # answer's version; verify:csp (14 checks) and verify:theme against dev, gating; verify:layout reported (its known
 # problems are compared by hand: main had 11 locally on 26 November 2026, among them End workday outside 07:00 to 22:00);
 # the proxy stopped at the end, also when the runner stops. Log and records check: records/n07e-dev-<date>/.
+#
+# What it needs from dev's data: nothing. verify:theme and verify:layout are written for mock data; dev answers api data
+# (health "data": "api"), and its Newco has no telephony connection (verify:api's recorded dev runs, 14 October to 13 November 2026, note it), so the
+# Live board has no outbound panel and Calls per agent says "No telephony connected". On api data theme leaves out a
+# check whose data the page does not hold (a person's row to open, a table, a header hint) and prints each as a
+# "note  left out on api data: ..." line, counted in its PASS line; layout checks a board without telephony as the
+# not-connected state, with a note, and a part that stops is a problem of that part, the run going on. Read the notes:
+# a check left out that dev should hold (a table on a HubSpot report) is a finding. The run of 1 December 2026 on
+# 3760015 failed on exactly that before this (records/n07e-dev-2026-12-01/README.md).
 source "$(dirname "$0")/lib.sh"
 run_init n07e-dev "n07e-dev-$(date +%F)"
 
