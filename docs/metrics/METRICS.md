@@ -4145,7 +4145,7 @@ select u.display_name from cma.app_user u join cma.workday w on w.tenant_id = :t
 
 **Notes**
 
-The person filter lists cma.team_people() (active people holding workday.own), not the rows. Correct is disabled on the viewer's own rows (nobody corrects their own day, CMA06).
+The person filter lists cma.team_people() (active people holding workday.own), not the rows. Correct is disabled on the viewer's own rows unless the viewer holds workday.correct_own (otherwise nobody corrects their own day, CMA06); a row the person corrected themselves carries the chip Self-corrected (selfCorrected).
 
 #### `team_hours.employer`
 
@@ -4619,7 +4619,7 @@ select w.user_id, w.business_date, exists (select 1 from cma.time_event e where 
 
 **Fixture check** The query runs against the local fixture database (migrations 00 to 99, the dev seed and web/verify's reports and follow-up volume fixtures, 23 October 2026) and returns 5 row(s); Martin compares the value with the page in Studio.
 
-**Documented in** api.md, Team hours; decisions.md 6 Oct 2026 (corrections: reason, approver = the acting person, never one's own day); features.md §1 (a corrected end is visible as such)
+**Documented in** api.md, Team hours; decisions.md 6 Oct 2026 (corrections: reason, approver = the acting person, never one's own day unless the actor holds workday.correct_own); features.md §1 (a corrected end is visible as such)
 
 **Notes**
 

@@ -2,7 +2,7 @@
 
 Part of the CMA documentation (README.md, Documentation map).
 
-This file defines every term, data point and metric word the CMA uses, so the UI, the API, the SQL, the metric catalog and the docs say one word for one meaning. It starts with the call terms decided on 24 October 2026 and holds the legacy call terms and the review terms of 25 October 2026, the asset terms of 27 October 2026, the subscription terms of 28 October 2026 (Proposed), the cohort terms of 30 October 2026, the courtesy terms of 6 November 2026, the Active customer terms of 11 November 2026 (Proposed), the Flash terms of 1 November 2026 (Proposed), the time terms of 3 November 2026 (Workday, Session, Clocked in) with Remove day of 9 November 2026 and the intake terms of 24 November 2026 (Lead pipeline, Order pipeline, Lead deal in, Lead deal closed, Other deal in, Call center work, Overall); the other domains follow term by term (Domains still to define). The metric catalog (`docs/metrics/catalog.json`) defines figures; this file defines words.
+This file defines every term, data point and metric word the CMA uses, so the UI, the API, the SQL, the metric catalog and the docs say one word for one meaning. It starts with the call terms decided on 24 October 2026 and holds the legacy call terms and the review terms of 25 October 2026, the asset terms of 27 October 2026, the subscription terms of 28 October 2026 (Proposed), the cohort terms of 30 October 2026, the courtesy terms of 6 November 2026, the Active customer terms of 11 November 2026 (Proposed), the Flash terms of 1 November 2026 (Proposed), the time terms of 3 November 2026 (Workday, Session, Clocked in) with Remove day of 9 November 2026 and Self-correction of 1 December 2026, and the intake terms of 24 November 2026 (Lead pipeline, Order pipeline, Lead deal in, Lead deal closed, Other deal in, Call center work, Overall); the other domains follow term by term (Domains still to define). The metric catalog (`docs/metrics/catalog.json`) defines figures; this file defines words.
 
 ## Conventions
 
@@ -3507,9 +3507,9 @@ Proposed in the brief of 3 November 2026 and decided by Martin that day (additio
 |---|---|
 | Term | Remove day (nl: Dag verwijderen; copy "Remove day", "Why is this day removed?") |
 | Key | API route `POST /api/v1/team/days/{userId}/{date}/remove`; SQL `cma.remove_workday`; permission `workday.team`; API errors `day_removed`, `day_open` |
-| Definition | Voiding every event of a Workday by correction, with a reason and the caller as approver. The day then counts 0 and is not listed. It is not a deletion: the events and the voids stay |
+| Definition | Voiding every event of a Workday by correction, with a reason and the caller as approver (the caller may be the day's person only with `workday.correct_own`). The day then counts 0 and is not listed. It is not a deletion: the events and the voids stay |
 | Source | The CMA: one void per effective event of the day, all at one instant, source `correction` (`cma.time_event`) |
-| Counts / does not count | A removed day counts 0 worked and 0 paid and is not listed in Team hours, My hours, My day, the hours export or the Live board; no stretch, so time per status reads nothing. Not allowed on the caller's own day, on an open day (end it first) or on a day already removed. Add day on the date brings it back with the new times only, and Clock in starts it again |
+| Counts / does not count | A removed day counts 0 worked and 0 paid and is not listed in Team hours, My hours, My day, the hours export or the Live board; no stretch, so time per status reads nothing. Not allowed on the caller's own day unless the caller holds `workday.correct_own` (Self-correction), on an open day (end it first) or on a day already removed. Add day on the date brings it back with the new times only, and Clock in starts it again |
 | Unit and display | A destructive secondary button in the Correct dialog of Team hours, with a confirmation and a required reason (3 to 500 characters) |
 | Time rule | The person's zone; the workday's business date |
 | Scope | One person, one business date, one tenant; for people holding workday.team |
@@ -3519,6 +3519,25 @@ Proposed in the brief of 3 November 2026 and decided by Martin that day (additio
 | Decided | 9 November 2026 (Martin); docs/decisions.md, 9 Nov 2026, "An admin can remove a whole day (Remove day)" and "Definitions: "Remove day" (nl Dag verwijderen) is a new term" (this PR) |
 | Used by | Team hours (the Correct dialog); API `POST /api/v1/team/days/{userId}/{date}/remove`; `cma.remove_workday` |
 | As built today | `162` (`cma.remove_workday`, invoker rights; `cma.open_workday` remade so Clock in starts a removed day again, also a withdrawn import's day) and `163` (21 checks), and the web (Correct dialog, copy in English and Dutch). The two 409 texts are the database's own, kept in `REMOVE_REFUSAL` (`web/src/lib/corrections.ts`) |
+
+### Self-correction
+
+| Field | Value |
+|---|---|
+| Term | Self-correction (nl: Zelfcorrectie); chip "Self-corrected" (nl "Zelf gecorrigeerd"), hint "The person corrected their own day" (nl "De persoon heeft de eigen dag gecorrigeerd"); the permission `workday.correct_own` is "Correct and remove the own day" (Account: "Correct and remove your own day") |
+| Key | Permission `workday.correct_own`; API `TeamDay.selfCorrected` and `TimeEvent.isSelfCorrection`; SQL `cma.correct_workday`, `cma.correct_time_event`, `cma.remove_workday`, `cma.void_import_batch` |
+| Definition | A correction or Remove day where the approver and the day's person are the same, allowed only with `workday.correct_own`. Add day on one's own date is one (it is a correction). An import withdrawal by a person whose own imported days it voids is one as well |
+| Source | The CMA: `cma.time_event` rows whose `approved_by` is the day's person; computed by the web in the same statement as `cma.team_hours` and `cma.team_day`, no column of its own |
+| Counts / does not count | Marks a day or an event; changes no figure: hours, paid and worked count as for any correction. Without the permission the own day is refused (CMA06 "nobody corrects their own day"), `workday.team` is still required first and every other refusal stands. A removed day is not listed in Team hours, so a self-removal shows only in the day's history. My hours is unchanged (a corrected end still shows corrected) |
+| Unit and display | A neutral chip on Team hours rows and on each self-correction in the day editor's history, visible to everyone with `workday.team` |
+| Time rule | The correction's instant; the day's business date |
+| Scope | One person, one business date, one tenant |
+| Equivalent in the source system | None |
+| Not to use | "Own correction" or "self-approved" for it; the four-eyes rule still holds for everyone without `workday.correct_own` |
+| Status | Decided |
+| Decided | 1 December 2026 (Martin); docs/decisions.md, 1 Dec 2026, "Admins hold workday.correct_own ..." and "Definitions: Self-correction ..." (#343, addition 0010e) |
+| Used by | Team hours (Correct on the own row, the chip); the day editor (Add day, Remove day, history); API `GET /api/v1/team/hours`, `GET /api/v1/team/days/{userId}/{date}`; Account (What your role allows) |
+| As built today | `262` (`cma.correct_workday`, `cma.correct_time_event`, `cma.remove_workday` check the permission; the default ladder gives it to the admin only, every tenant's system admin role and `cma.seed_default_roles`) and `263`, and the web |
 
 ### Paid
 

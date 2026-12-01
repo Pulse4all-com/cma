@@ -7203,7 +7203,7 @@
       "status": [
         "verified"
       ],
-      "notes": "The person filter lists cma.team_people() (active people holding workday.own), not the rows. Correct is disabled on the viewer's own rows (nobody corrects their own day, CMA06)."
+      "notes": "The person filter lists cma.team_people() (active people holding workday.own), not the rows. Correct is disabled on the viewer's own rows unless the viewer holds workday.correct_own (otherwise nobody corrects their own day, CMA06); a row the person corrected themselves carries the chip Self-corrected (selfCorrected)."
     },
     {
       "key": "team_hours.employer",
@@ -7937,7 +7937,7 @@
       "prerequisites": [],
       "docs": [
         "api.md, Team hours",
-        "decisions.md 6 Oct 2026 (corrections: reason, approver = the acting person, never one's own day)",
+        "decisions.md 6 Oct 2026 (corrections: reason, approver = the acting person, never one's own day unless the actor holds workday.correct_own)",
         "features.md §1 (a corrected end is visible as such)"
       ],
       "status": [
