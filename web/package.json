@@ -81,8 +81,5 @@
   },
   "engines": {
     "node": ">=22"
-  },
-  "overrides": {
-    "rimraf": "^6.1.4"
   }
 }
