@@ -42,9 +42,9 @@
 --       just drawn for today waits (no_assignments)
 --   B8  the rules in the table (E1, E9, E10): a pause with a market refused (Switch and the table), a work event without a
 --       market refused, an Other status (Training) books no market and no assignment, a market alone on a pause refused;
---       a correction keeps the event's assignment; the planner's absence block (with a work block, a market refused, both
---       kinds refused), a work block without a market takes the Default market and a person without one is refused; the
---       agent's schedule shows the absence block
+--       a correction keeps the event's assignment, and books none once the type was re-pointed to another status; the
+--       planner's absence block (with a work block, a market refused, both kinds refused), a work block without a market
+--       takes the Default market and a person without one is refused; the agent's schedule shows the absence block
 --   B9  my_hours: A's week per assignment and market, the pauses apart, the split of today and the planned minutes; the
 --       job for all tenants refuses a request's context (CMA06) and, outside one, serves each tenant for a minute in 2000
 --       and leaves no tenant set
@@ -497,6 +497,29 @@ begin
     where x.tenant_id = v_t and x.workday_id = wa and t.code = 'SL' and x.source = 'roster'
     returning * into ev;
     v_b8 := v_b8 || format('correction keeps %s %s; ', (select t.code from cma.assignment_type t where t.id = ev.assignment_type_id), ev.hours_market_code);
+    -- a time correction of the agent's own Switch to CC, after CC (booked through Switch only, never planned, so
+    -- upsert_assignment_type may re-point it) was re-pointed to SL's status: accepted, and it books no assignment, since
+    -- CC's rule no longer holds for the status (rolled back, so B9 reads the day as before)
+    begin
+      update cma.assignment_type c set work_status_id = l.work_status_id
+      from cma.assignment_type l where c.tenant_id = v_t and c.code = 'CC' and l.tenant_id = v_t and l.code = 'SL';
+      begin
+        insert into cma.time_event (tenant_id, workday_id, user_id, kind, status_id, occurred_at, source, supersedes_event_id, reason, approved_by, hours_market_code)
+        select v_t, wa, v_a, 'status', x.status_id, x.occurred_at + interval '1 minute', 'correction', x.id, 'verify 0010a', v_mgr, x.hours_market_code
+        from cma.time_event x join cma.assignment_type t on t.tenant_id = x.tenant_id and t.id = x.assignment_type_id
+        where x.tenant_id = v_t and x.workday_id = wa and t.code = 'CC'
+          and not exists (select 1 from cma.time_event y where y.tenant_id = x.tenant_id and y.supersedes_event_id = x.id)
+        order by x.occurred_at limit 1
+        returning assignment_type_id::text into v_text;
+        v_text := 'CC re-pointed: correction accepted, '
+                  || coalesce((select t.code from cma.assignment_type t where t.id::text = v_text), 'no assignment');
+      exception when others then
+        v_text := 'CC re-pointed: correction ' || sqlstate;
+      end;
+      raise exception using errcode = 'CMAOK', message = 'rollback';
+    exception when sqlstate 'CMAOK' then null;
+    end;
+    v_b8 := v_b8 || v_text || '; ';
     perform set_config('role', 'cma_app', true);
     -- the planner, next week: an absence block beside a work block; refusals; E10's market
     perform set_config('app.user_id', v_mgr::text, true);
@@ -608,6 +631,7 @@ begin
   perform pg_temp.v0010a_row(18, 'B8', 'the rules of the events and of the blocks (E1, E9, E10)',
     v_b8, 'SB with a market CMA04; a market alone on SB CMA04; Training no assignment no market; market alone on Training CMA04; '
           || 'table: SB with a market CMA04, GO without one CMA04, an assignment on an end CMA04; correction keeps SL SE; '
+          || 'CC re-pointed: correction accepted, no assignment; '
           || 'planner: absence with a market CMA04, both kinds CMA04, unknown absence CMA02, F without a Default market CMA04; '
           || 'stored GO 09:00-13:00 NL, sick 13:00-17:00 -; planner reads work GO -, absence - sick; coverage at 14:00 GO=1; '
           || 'the agent sees work GO NL, absence sick -');

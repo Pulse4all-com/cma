@@ -8,7 +8,7 @@
  *
  * Pure: clientFetch (src/lib/client-fetch.ts) sends X-Requested-With on every request, a 401 marks the tab signed out
  * once and from then on no request leaves it; every client component's request goes through clientFetch; Reports →
- * Follow-up's LiveRefresh stops once the sign-in has ended; the notice uses the Button primitive, reloads on a click only,
+ * Follow-up's LiveRefresh and My day's poll (0010a) stop once the sign-in has ended; the notice uses the Button primitive, reloads on a click only,
  * takes no focus and stands clear of the message toasts; its words in en and nl, without the word session (a stretch of
  * a workday, docs/definitions.md). With BASE: a mocked 401 (IAP's own answer) shows the notice without moving the focus,
  * stops the polls and reloads nothing; on Reports → Follow-up the router's refresh stops too; after Log out, Back shows
@@ -72,6 +72,14 @@ const live = breakSource(read("../src/components/LiveRefresh.tsx"), "if (session
 check("Reports → Follow-up's LiveRefresh stops once the sign-in has ended (each tick, on return to the tab, on the event)",
   (live.match(/if \(sessionExpired\(\)\) return stop\(\);/g) ?? []).length === 2 && /window\.addEventListener\(SESSION_EXPIRED_EVENT, stop\)/.test(live) &&
   /visibilityState === "visible" && !sessionExpired\(\)\) start\(\)/.test(live));
+// My day's own poll (addition 0010a; merged with N07g on 2 December 2026): a router.refresh after the sign-in ended would
+// follow IAP's redirect and could sign the person in again, so the poll, the boundary read, the return to the tab and
+// every read after a write stop once a request was answered 401
+const myDay = breakSource(read("../src/components/MyDayPanel.tsx"), "if (sessionExpired()) return stop();", "window.addEventListener(SESSION_EXPIRED_EVENT, stop)");
+check("My day's poll stops once the sign-in has ended (each read, at the start, on the event, after each write)",
+  /if \(sessionExpired\(\)\) return stop\(\);/.test(myDay) && /if \(sessionExpired\(\)\) return;\n\s*poll = setInterval\(refresh/.test(myDay) &&
+  /window\.addEventListener\(SESSION_EXPIRED_EVENT, stop\)/.test(myDay) &&
+  (myDay.match(/router\.refresh\(\)/g) ?? []).length === (myDay.match(/!sessionExpired\(\)\) (?:startTransition\(\(\) => )?router\.refresh\(\)/g) ?? []).length);
 const notice = breakSource(read("../src/components/SessionExpiredNotice.tsx"), "<Button ", "top-[calc(var(--spacing-topbar)+24px)]");
 const toasts = read("../src/components/MessageCenter.tsx");
 check("the notice reloads on a click only, with the Button primitive, takes no focus and stands clear of the toasts (top right against bottom right)",

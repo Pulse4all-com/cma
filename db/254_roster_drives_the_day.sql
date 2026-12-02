@@ -116,7 +116,7 @@
 --                                        cma.audit_log (the planner's history is otherwise insert-only, D7)
 --
 -- Verifies that read what this changes, run again after this script (grep -lw 'cma\.<function>' db/*verify*.sql, and the
--- functions that call them); run locally on a database at 253 plus this script, each PASS:
+-- functions that call them); run locally on a database at 0010f (265) plus this script, each PASS:
 --   249_verify_roster_assignments.sql    edited by this change: since E5 its throwaway tenant's shifts get a block before
 --                                        Publish (B4, B6), and since E10 a work block stores a market (B3, B4, B7, B10 read
 --                                        GO under NL or GB where they read own market)
@@ -132,7 +132,7 @@
 --   25_verify_roster.sql, 199_verify_roster_planned.sql, 07_verify_time_model.sql, 10_verify_corrections.sql,
 --   14_verify_tenant_settings.sql, 16_verify_team_status_time.sql, 18_verify_clock_in_app_links.sql, 20_verify_team_now.sql,
 --   43_verify_messaging.sql, 45_verify_assignment_alerts.sql, 47_verify_workday_window.sql, 51_verify_legacy_time_import.sql,
---   111_verify_import_status_reuse.sql, 127_verify_workday_sessions.sql, 163_verify_remove_day.sql,
+--   111_verify_import_status_reuse.sql, 127_verify_workday_sessions.sql, 163_verify_remove_day.sql (dev only),
 --   201_verify_live_paid_today.sql, 229_verify_work_area.sql, 245_verify_auto_close_office_hours.sql,
 --   123_verify_flash.sql, 169_verify_pledge_lists.sql, 173_verify_active_customers.sql, 175_verify_active_refresh_quiet.sql,
 --   179_verify_job_reads.sql, 185_verify_active_device_bands.sql, 237_verify_jobs_off_the_vcpu.sql
@@ -142,17 +142,20 @@
 --                                        permissions (create_tenant calls ensure_scheduler_user); their tenants have no
 --                                        assignment types, so E5 refuses nothing there and a status alone keeps 0009zo's
 --                                        market rule; 127's and 163's patterns of open_workday's definition hold
---   263_verify_correct_own_day.sql, 257_verify_definer_search_path.sql, 261_verify_temp_and_readonly_logins.sql,
---   77_verify_audit_hardening.sql (dev only)
---                                        unchanged, since main's 0010b, 0010d and 0010e: 263 opens and corrects days
---                                        (open_workday, the trigger on time_event; its tenant has no assignment types),
---                                        257 and 77 (A5) read every definer function's search path (roster_switch_all),
---                                        261 the grants this script's functions take
+--   263_verify_correct_own_day.sql (dev only), 257_verify_definer_search_path.sql,
+--   261_verify_temp_and_readonly_logins.sql, 77_verify_audit_hardening.sql (dev only), 247_verify_calls_per_tag.sql,
+--   251_verify_payments_page.sql
+--                                        unchanged, since main's 0009zw, 0009zy, 0010b, 0010d and 0010e: 263 opens and
+--                                        corrects days (open_workday, the trigger on time_event; its tenant has no
+--                                        assignment types), 257 and 77 (A5) read every definer function's search path
+--                                        (roster_switch_all), 261 the database's TEMPORARY and the reader logins (no
+--                                        grant here changes them), 247 makes a tenant (create_tenant,
+--                                        ensure_scheduler_user) and 251 writes tenant settings (check_roster_setting)
 -- The planner's other reads take absence blocks without a change: save_standard_week, roster_slot_coverage,
 -- roster_planned_hours and roster_copy_week_report join the assignment type, so an absence block is never saved into the
 -- Standard week, copied, or counted as planned or working (E9).
--- 131_time_all.sql: three rows: 'my day' and 'my hours week' in part a (class agent), 'roster switch' in part b (the minute
--- job per tenant as its scheduler, against the poll budget, beside the jobs' gate).
+-- 131_time_all.sql: four rows: 'my day', 'my day (poll)' and 'my hours week' in part a (class agent and poll),
+-- 'roster switch' in part b (the minute job per tenant as its scheduler, against the poll budget, beside the jobs' gate).
 --
 -- SQLSTATEs as 0005's: CMA01 no acting user, CMA02 not found, CMA03 conflict, CMA04 invalid, CMA05 tenant configuration
 -- missing, CMA06 not permitted.
@@ -297,7 +300,11 @@ begin
     select * into v_old from cma.time_event x where x.tenant_id = new.tenant_id and x.id = new.supersedes_event_id;
     if v_old.assignment_type_id is not null and v_old.status_id = new.status_id then
       select * into t from cma.assignment_type x where x.tenant_id = new.tenant_id and x.id = v_old.assignment_type_id;
-      if (t.kind = 'pause' and new.hours_market_code is null) or (t.kind = 'work' and new.hours_market_code is not null) then
+      select s.is_working into v_work from cma.work_status s where s.tenant_id = new.tenant_id and s.id = new.status_id;
+      -- the whole rule, against the type as it is now (a type re-pointed to another status, or made extra or not, since
+      -- the event was booked would refuse the correction below): otherwise the correction books no assignment
+      if ((t.kind = 'pause' and new.hours_market_code is null) or (t.kind = 'work' and new.hours_market_code is not null))
+         and ((t.is_extra and coalesce(v_work, false)) or (not t.is_extra and new.status_id = t.work_status_id)) then
         new.assignment_type_id := v_old.assignment_type_id;
       end if;
     end if;

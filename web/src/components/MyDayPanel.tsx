@@ -35,7 +35,7 @@ import {
   blockItem, chipLabel, itemLabel, itemTone, laneAxis, laneBox, lanePct, laneTicks, stretchItem, switchLabel, type LaneItem,
 } from "@/lib/my-day";
 import { fmtTime } from "@/lib/time";
-import { clientFetch } from "@/lib/client-fetch";
+import { clientFetch, SESSION_EXPIRED_EVENT, sessionExpired } from "@/lib/client-fetch";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Badge, Button, Card, Keycap, Notice } from "./primitives";
 
@@ -101,19 +101,28 @@ export function MyDayPanel({ workday, plan, timeZone, locale, copy, againUntil =
   useEffect(() => { lastRead.current = Date.now(); }, [plan]);
   useEffect(() => {
     if (!working) return;
-    const refresh = () => { if (!document.hidden) startTransition(() => router_.current.refresh()); };
-    const poll = setInterval(refresh, 30_000);
+    // N07g: once a request of this tab was answered 401 the sign-in has ended, and nothing reads the day again (a refresh
+    // would follow IAP's redirect and could sign the person in again on a shared computer); the notice offers the reload
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let poll: ReturnType<typeof setInterval> | null = null;
+    const stop = () => { if (poll !== null) clearInterval(poll); poll = null; timers.forEach(clearTimeout); };
+    const refresh = () => {
+      if (sessionExpired()) return stop();
+      if (!document.hidden) startTransition(() => router_.current.refresh());
+    };
+    if (sessionExpired()) return;
+    poll = setInterval(refresh, 30_000);
     // agents work in other tabs (the telephony, the CRM): coming back reads the day again when the last read is 10 s old
     const visible = () => { if (!document.hidden && Date.now() - lastRead.current > 10_000) refresh(); };
     document.addEventListener("visibilitychange", visible);
-    const timers: ReturnType<typeof setTimeout>[] = [];
+    window.addEventListener(SESSION_EXPIRED_EVENT, stop);
     const at = (instant: string | null | undefined, lagMs: number) => {
       if (!instant) return;
       const wait = Date.parse(instant) + lagMs - Date.now();
       if (wait > 0 && wait < 12 * 3_600_000) timers.push(setTimeout(refresh, wait));
     };
     at(plan.planNext?.startAt, 65_000);   // the job runs once a minute
-    return () => { clearInterval(poll); timers.forEach(clearTimeout); document.removeEventListener("visibilitychange", visible); };
+    return () => { stop(); document.removeEventListener("visibilitychange", visible); window.removeEventListener(SESSION_EXPIRED_EVENT, stop); };
   }, [working, plan.planNext?.startAt]);
 
   // ---- the lanes ------------------------------------------------------------------------------------------------
@@ -151,7 +160,7 @@ export function MyDayPanel({ workday, plan, timeZone, locale, copy, againUntil =
       if (!answer) setFailed(t.switchFailed);
       else { setServed({ from: workday, day: answer }); setAnnounced(t.switched.replace("{what}", label)); }
       setChosen(null);
-      startTransition(() => router.refresh());
+      if (!sessionExpired()) startTransition(() => router.refresh());
       focusSwitch();
     });
   }
@@ -171,7 +180,7 @@ export function MyDayPanel({ workday, plan, timeZone, locale, copy, againUntil =
       const answer = res?.ok ? ((await res.json().catch(() => null)) as { data?: Workday | null } | null)?.data ?? null : null;
       if (answer) setServed({ from: workday, day: answer });
       else if (res?.status !== 409) setFailed(t.statusFailed);
-      startTransition(() => router.refresh());
+      if (!sessionExpired()) startTransition(() => router.refresh());
     });
   }
 
@@ -205,7 +214,8 @@ export function MyDayPanel({ workday, plan, timeZone, locale, copy, againUntil =
         else setFailed(copy.welcome.clockInFailed);
       }
       // also after a refusal: the day may have been opened in another tab; the optimistic day holds until this read lands
-      router.refresh();
+      // (not after a 401: the sign-in has ended, N07g)
+      if (!sessionExpired()) router.refresh();
       clockingIn.current = false;
     });
   }
