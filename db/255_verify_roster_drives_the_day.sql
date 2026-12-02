@@ -511,8 +511,12 @@ begin
           and not exists (select 1 from cma.time_event y where y.tenant_id = x.tenant_id and y.supersedes_event_id = x.id)
         order by x.occurred_at limit 1
         returning assignment_type_id::text into v_text;
-        v_text := 'CC re-pointed: correction accepted, '
-                  || coalesce((select t.code from cma.assignment_type t where t.id::text = v_text), 'no assignment');
+        if not found then
+          v_text := 'CC re-pointed: no CC event to correct';
+        else
+          v_text := 'CC re-pointed: correction accepted, '
+                    || coalesce((select t.code from cma.assignment_type t where t.id::text = v_text), 'no assignment');
+        end if;
       exception when others then
         v_text := 'CC re-pointed: correction ' || sqlstate;
       end;
