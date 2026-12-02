@@ -30,8 +30,8 @@ record or a runbook. Where a pull request of the audit changes a step, the step 
 | Part | Where | Deployed by | Image |
 |---|---|---|---|
 | `cma-web` (the Workspace, `workspace.pulse4all.app`, behind IAP) | Cloud Run service, `p4a-cma-prod` | the Cloud Build trigger `cma-web-main` on every merge to `main` that touches `cloudbuild.yaml` or `web/**` outside `web/verify/**`, which it ignores (RUNBOOK 2 and 3; dev first with RUNBOOK 4) | `europe-west4-docker.pkg.dev/p4a-cma-prod/cma/web:<short sha>` |
-| `cma-ingest` (`ingest.pulse4all.app`, no IAP, Cloud Armor) | Cloud Run service | `bash docs/ingest/deploy.sh prod --front ingest.pulse4all.app …` by hand, dev first from the same commit (`docs/ingest/README.md`, Deploy) | `…/cma/ingest:<short sha>` of the last commit under `ingest/` |
-| `ingest-sweep`, `ingest-poll-forms`, `ingest-poll-email`, `ingest-poll-reviews`, `ingest-reconcile`, `ingest-outbox`, `ingest-backfill`, `ingest-import-legacy-calls` | Cloud Run jobs | `bash docs/ingest/deploy.sh prod --jobs` | the ingest image |
+| `cma-ingest` (`ingest.pulse4all.app`, no IAP, Cloud Armor) | Cloud Run service | `bash tools/runners/ingest-deploy.sh` (`--dry-run` first): `deploy.sh` dev, then `deploy.sh prod --front ingest.pulse4all.app …` from the same commit, stopped before any deploy when more than the image would change (`docs/ingest/README.md`, Deploy) | `…/cma/ingest:<short sha>` of the last commit under `ingest/` |
+| `ingest-sweep`, `ingest-poll-forms`, `ingest-poll-email`, `ingest-poll-reviews`, `ingest-reconcile`, `ingest-outbox`, `ingest-backfill`, `ingest-import-legacy-calls` | Cloud Run jobs | `bash docs/ingest/deploy.sh prod --jobs` (the same runner, after the service) | the ingest image |
 | `cma-close-forgotten-workdays` | Cloud Run job | `bash docs/scheduler/deploy.sh prod <short sha>` after a web deploy that changes the job | the web image |
 | `cma-refresh-follow-up` (since addition 0008s, Pulse4all-com/cma#166, 18 October 2026) | Cloud Run job | `bash docs/scheduler/deploy-follow-up.sh prod <short sha>` right after the web deploy of a merge that changes the job (RUNBOOK 7a) | the web image |
 | `cma-snapshot-flash` (since addition 0008zn, #213, 1 November 2026) | Cloud Run job | `bash docs/scheduler/deploy-flash.sh prod <short sha>` after the web deploy of a merge that changes the job; the web image must hold `web/jobs/snapshot-flash.mjs` and `122` must have run in that database | the web image |
@@ -120,8 +120,9 @@ Write what you saw (shas, times, counts) in `records/` only when it is a release
 
 Traffic to the previous revision in seconds, no build: the two commands of RUNBOOK 10 (`revisions list`, then
 `update-traffic … --to-revisions=<previous revision>=100`). Expected: `Traffic: 100% <previous revision>`;
-then steps 3 and 4 of section 2 show the older sha. Then fix forward with a new commit; the next successful
-build sends traffic to the new revision again. A revision carries the environment of its build (the trigger's
+then steps 3 and 4 of section 2 show the older sha. The traffic is now pinned to that revision: every later
+deploy gets 0 % until `update-traffic … --to-latest` (RUNBOOK 10), so after the fix forward restore with
+`--to-latest`, never a revision name. A revision carries the environment of its build (the trigger's
 substitutions), so rolling back also rolls back `_LOGOUT_TARGET`, `_DATA_MODE` and the pool size to what that
 revision had. Back to mock data as a last resort: RUNBOOK 10, last paragraph.
 
@@ -142,6 +143,8 @@ gcloud run services update-traffic cma-ingest --project=p4a-cma-prod --region=eu
 ```
 Expected: `Traffic: 100% <previous revision>`; `https://ingest.pulse4all.app/health` shows that revision's sha;
 the `run.app` check of section 2 step 6 still answers `404`.
+The traffic stays pinned to that revision until `update-traffic cma-ingest … --to-latest`, as for `cma-web`
+(RUNBOOK 10).
 
 Cleaner, when the previous good commit is known: deploy that commit again with the script, so every flag the
 script sets (ingress, public URLs, budgets, boost) is set as the script sets it, and the image is pulled by tag

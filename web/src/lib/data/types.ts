@@ -311,6 +311,11 @@ export interface TeamDay {
   isCapped: boolean;
   needsCorrection: boolean;
   hasCorrection: boolean;
+  /**
+   * A self-correction (addition 0010e): a correction of this day whose approver is the day's own person, which only a
+   * holder of workday.correct_own can make. The Self-corrected chip on Team hours
+   */
+  selfCorrected: boolean;
   /** Sessions of the day (addition 0008zp): startedAt is the first one's start, endedAt the last one's end */
   sessions: number;
 }
@@ -351,6 +356,8 @@ export interface TimeEvent {
   supersedes: string | null;
   reason: string | null;
   approvedByName: string | null;
+  /** A correction whose approver is the day's own person (a self-correction, addition 0010e); false for every other row */
+  isSelfCorrection: boolean;
   /** False once a later correction replaced or voided it, and for the void row itself */
   isEffective: boolean;
   /** The hours market a start or status event was booked under (addition 0009zo); null: no market, and on an end or a void */
@@ -1754,6 +1761,47 @@ export interface CallsTagUse {
   rows: TagUseRow[];
 }
 
+/** Calls by direction (Calls per tag, addition 0009zw): outbound, inbound and both */
+export interface CallsByDirection {
+  outbound: number;
+  inbound: number;
+  calls: number;
+}
+
+/** One current tag of Calls per tag (cma.calls_per_tag): every call in scope carrying it, by direction */
+export interface CallsPerTagRow extends CallsByDirection {
+  /** connection id ':' tag ref */
+  tagKey: string;
+  /** The catalog's name (the ref for a tag not in the catalog) */
+  tagName: string;
+  /** What the tag means (configuration); null for none */
+  meaning: TagMeaning | null;
+  /** Whether the tag counts (configuration); a tag that does not count is listed too */
+  isCounted: boolean;
+}
+
+/**
+ * Calls per tag (docs/definitions.md, Calls per tag; addition 0009zw): every call in scope per current tag, by
+ * direction, over the whole period (no grouping). A call with two tags counts under each, so the rows do not add up to
+ * the total; untagged is the calls without a current tag (Untagged), missed inbound calls included
+ */
+export interface CallsPerTag {
+  from: DateKey;
+  to: DateKey;
+  filter: CallsFilter;
+  /** False when the tenant has no telephony connected (no rows); null when the caller asked without the check */
+  telephony: boolean | null;
+  /** By calls, most first, then by name */
+  rows: CallsPerTagRow[];
+  untagged: CallsByDirection;
+  /**
+   * The calls in scope, counted from the same calls as the rows (equal to cma.calls_figures_of's calls, inbound and
+   * outbound, as /api/v1/reports/calls answers them), not the sum of the rows; null when the caller asked without them
+   * (Reports → Calls takes them from its overview)
+   */
+  totals: CallsByDirection | null;
+}
+
 /** One row of cma.calls_per_person: a person, the calls of telephony users without a person, or the total */
 export interface CallsPerson {
   kind: "person" | "notLinked" | "total";
@@ -3143,6 +3191,74 @@ export interface SubscriptionsPage {
 }
 /** Customers → Active's Churn rate card (cma.subscriptions_churn_card): the last complete month's parts of a market or of every market */
 export type SubscriptionsChurnCard = (SubscriptionsRateParts & { month: DateKey }) | null;
+
+/**
+ * Customers → Payments (addition 0009zy; docs/definitions.md, Payment state, Amount at risk): the payment state of the
+ * subscription base over months, read from the subscription facts' stored takes (cma.payments_page, cma.payment_rows), with
+ * Customers → Subscriptions' filters. The page's base is every present subscription in one of the five payment states of
+ * PAYMENT_STATES (Paused and Canceled are not on it). Ids, codes, counts, months, amounts and links only
+ */
+export type PaymentState = "paid" | "in_retry" | "charged_back" | "awaiting_payment" | "failed";
+/** The list's state: at_risk (an amount at risk; the default), one payment state, or all (the five) */
+export type PaymentsListState = "at_risk" | PaymentState | "all";
+/** The list's sort keys (cma.payment_rows_of's fixed list) */
+export type PaymentsSort = "amount_at_risk" | "state_since" | "subscription" | "market" | "payment_state";
+export interface PaymentsPageQuery extends SubscriptionsFilter {
+  from: DateKey; to: DateKey;
+  state: PaymentsListState; sort: PaymentsSort; descending: boolean;
+  /** The list's page in the same read (from 1; the first when left out) */
+  page?: number;
+}
+export interface PaymentsRowsQuery extends SubscriptionsFilter {
+  state: PaymentsListState; sort: PaymentsSort; descending: boolean;
+  /** From 1, 50 a page; a file reads every row up to the tenant's flash.file_max_rows */
+  page: number; file?: boolean;
+}
+/** A month's base (the Total subscriptions at the previous month end) and its moved-to-failed subscriptions: the Failed rate's parts */
+export interface PaymentsRateParts { base: number | null; movedToFailed: number }
+export interface PaymentsTiles {
+  /** The page's base: the subscriptions in one of the five payment states */
+  total: number;
+  /** Per payment state its subscriptions, the five always, zeros included, in cma.payment_states()'s order */
+  byState: { key: PaymentState; subscriptions: number }[];
+  /** The Awaiting payment subscriptions that are overdue */
+  overdue: number;
+  /** The Amount at risk: its subscriptions and per currency its amount and subscriptions, never added across currencies; the indicative euros only while every currency has a rate */
+  atRisk: { subscriptions: number; amounts: { currency: string; amount: number; subscriptions: number }[]; eur: { amount: number; asOf: string | null } | null };
+  /** The last complete month's Failed rate parts under the market and store filters; null without a complete month */
+  rates: (PaymentsRateParts & { month: DateKey }) | null;
+}
+export interface PaymentsMonth { month: DateKey; complete: PaymentsRateParts | null }
+export interface PaymentsRateRow extends PaymentsRateParts { market: string; month: DateKey }
+export interface PaymentsCrossCell { state: PaymentState; instrument: string; subscriptions: number }
+/** One subscription of the list: the app's id and number, codes, its payment state since, the amounts and the CRM contact's id with its record link */
+export interface PaymentRow {
+  subscriptionId: string; sourceId: string; number: string | null; store: string | null; market: string; status: string; paymentState: PaymentState;
+  stateSince: Instant | null; overdue: boolean | null; returnCode: string | null; instrument: string | null; currency: string | null;
+  amountAtRisk: number | null; monthlyAmount: number | null; contactId: string | null; contactUrl: string | null;
+}
+export interface PaymentRowsPage {
+  page: number; pageSize: number; total: number; state: PaymentsListState; sort: PaymentsSort; descending: boolean; rows: PaymentRow[];
+}
+/** The list's read: setUp false (and nothing more) while no subscriptions connection is set up; history false while no take is stored */
+export interface PaymentRowsList extends PaymentRowsPage { setUp: boolean; history: boolean; timeZone: string; computedAt: Instant | null }
+export interface PaymentsPage {
+  /** False while the tenant has no subscriptions connection set up: every part below is then empty ("Not set up", never zeros) */
+  setUp: boolean;
+  /** False while no take is stored yet ("being prepared", never zeros) */
+  history: boolean;
+  take: { computedAt: Instant; businessDate: DateKey } | null;
+  timeZone: string; today: DateKey; month: DateKey; from: DateKey; to: DateKey; filter: SubscriptionsFilter;
+  settings: { states: PaymentState[]; fx: Record<string, unknown> | null; propositions: string[]; historyMonths: number };
+  filters: SubscriptionsPage["filters"];
+  tiles: PaymentsTiles | null;
+  months: PaymentsMonth[];
+  rates: PaymentsRateRow[];
+  storeStarts: SubscriptionsStoreStart[];
+  ratesStartMonth: DateKey | null;
+  cross: PaymentsCrossCell[] | null;
+  list: PaymentRowsPage | null;
+}
 
 /** Reports → Maintenance (addition 0008zi): the scope of the tracked devices, field or stock (null: every tracked device) */
 export type MaintenanceScope = "field" | "stock";
@@ -4824,13 +4940,14 @@ export interface CmaData {
   getTeamDay(me: Principal, userId: string, date: DateKey): Promise<TeamDayDetail>;
   /**
    * Corrects one person's day in one transaction (cma.correct_workday); on a date without a day
-   * this is Add day. The caller is the approver. Own day CMA06, unknown person or status CMA02,
+   * this is Add day. The caller is the approver. Own day CMA06 without workday.correct_own (addition 0010e), unknown person or status CMA02,
    * invalid edit CMA04. Answers the day as it now stands.
    */
   correctWorkday(me: Principal, userId: string, date: DateKey, correction: Correction): Promise<TeamDayDetail>;
   /**
    * Remove day (cma.remove_workday, addition 0009g): voids every effective event of one person's day in one
-   * correction with the reason; the caller is the approver. Without workday.team or on one's own day CMA06, no
+   * correction with the reason; the caller is the approver. Without workday.team, or on one's own day without
+   * workday.correct_own (addition 0010e), CMA06; no
    * day CMA02, a reason outside 3 to 500 characters CMA04; a day already removed or still open CMA04 with the
    * message of REMOVE_REFUSAL (lib/corrections). Answers the day as it now stands: day null, every event kept.
    */
@@ -5154,6 +5271,11 @@ export interface CmaData {
   getCallsOverview(me: Principal, range: HoursRange, group: CallsGroup, filter: CallsFilter): Promise<CallsOverview>;
   /** Conversations per group and current tag, and over the whole period. Needs reports.view or performance.team */
   getCallsTagUse(me: Principal, range: HoursRange, group: CallsGroup, filter: CallsFilter): Promise<CallsTagUse>;
+  /**
+   * Calls per tag (addition 0009zw). withTotals false leaves totals null (one read of the calls less) and withConnections
+   * false skips the connection check (telephony null): Reports → Calls has both from its overview. Both default to true
+   */
+  getCallsPerTag(me: Principal, range: HoursRange, filter: CallsFilter, opts?: { withTotals?: boolean; withConnections?: boolean }): Promise<CallsPerTag>;
   /** The same figures per person, the not-linked calls as one row, and the total. Needs performance.team */
   getCallsPerAgent(me: Principal, range: HoursRange, filter: CallsFilter): Promise<CallsPerAgent>;
   /** Per person the conversations per counted tag and the untagged ones. Needs performance.team */
@@ -5211,6 +5333,14 @@ export interface CmaData {
   getSubscriptionRows(me: Principal, query: SubscriptionsRowsQuery): Promise<SubscriptionRowsList>;
   /** A file or an API read of the list in the audit log (cma.subscription_file_record): who, which part, filters, range and measure, how many rows */
   recordSubscriptionFile(me: Principal, part: "records" | "months" | "rows", filter: SubscriptionsFilter, measure: SubscriptionsMeasure, rows: number,
+    range?: { from: DateKey; to: DateKey }): Promise<void>;
+  // ---- Customers → Payments (addition 0009zy): the database checks the permission on every call (CMA06)
+  /** The page in one read from the stored takes (cma.payments_page): tiles, months, rates, stores' starts, the cross table, the list's first page */
+  getPaymentsPage(me: Principal, query: PaymentsPageQuery): Promise<PaymentsPage>;
+  /** A page of the list, or the file's rows (cma.payment_rows) */
+  getPaymentRows(me: Principal, query: PaymentsRowsQuery): Promise<PaymentRowsList>;
+  /** A file or an API read of the list in the audit log (cma.payment_file_record): who, which part, filters, range and state, how many rows */
+  recordPaymentFile(me: Principal, part: "records" | "months" | "rows", filter: SubscriptionsFilter, state: PaymentsListState, rows: number,
     range?: { from: DateKey; to: DateKey }): Promise<void>;
   // ---- Lead cohorts (addition 0008zm): the database checks the permission on every call (CMA06); at most 92 days of creation dates
   /** Reports → Lead cohorts in one read (cma.lead_cohorts_report): reports.view or performance.team, as the funnel */

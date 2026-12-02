@@ -4,7 +4,7 @@ import type { Identity, Principal } from "@/lib/auth/identity";
 import { CmaDbError, one, withTenant, withoutTenant, type Querier, type TenantContext } from "@/lib/db/client";
 import { tenantCache } from "@/lib/cache";
 import type {
-  ActiveList, ActiveNow, ActiveReport, SubscriptionRowsList, SubscriptionsPage,
+  ActiveList, ActiveNow, ActiveReport, PaymentRowsList, PaymentsPage, SubscriptionRowsList, SubscriptionsPage,
   AbsenceType, AppLink, CmaData, ConfigAppLink, ConfigStatus, CoverageTargetRow, DateKey, DirectoryPerson, ExportHoursRow, HoursRange, HoursSummary, MessageStat, MessagesWritten, MyMessage, MyMessages, MyProfile, MyRosterDay, OrganisationInfo,
   RoleInfo, RosterCoverageRow, RosterEntry, RosterPerson, RosterWeek, RosterWeekHeader, RosterWeekSummary,
   AssignmentBlock, AssignmentType, PublishedAssignment, RosterAssignment, RosterAssignmentsResult, RosterCellResult, RosterPlannedRow, RosterPlannerContext,
@@ -14,7 +14,7 @@ import type {
   CrmRecordsDay, DashboardIntake, DashboardReads, DataQualityCheck, Intake, SourceConnections, SpeedToLeadDeal, SpeedToLeadFigures, SpeedToLeadGroup, SpeedToLeadPeriodFigures, SpeedToLeadRow, SpeedToLeadStatus, SpeedToLeadSummaryRow,
   AlertPipelineChoice, AlertRule, LinkedAccountSystem, MarketConfig, SourceConnection, SourceDetail, SourceRead, SourceKind, SourcePipeline, SourceSettings,
   InboundFigures, InboundNow, OutboundNow, InboundService, MissedReason, LiveBoardData, DataQualityReport,
-  CallsFigures, CallsFilter, CallsLine, CallsOverview, CallsPerAgent, CallsPerAgentTags, CallsPerson, CallsTagUse,
+  CallsByDirection, CallsFigures, CallsFilter, CallsLine, CallsOverview, CallsPerAgent, CallsPerAgentTags, CallsPerson, CallsPerTag, CallsTagUse,
   FormAnswerRow, FormCategory, FormsAnswers, FormsReport, FormsRow, SourceFormField,
   Invitation, InvitationAcceptResult, InvitationLink, InvitationPreview,
   DueState, FollowUpCallbacks, FollowUpOwner, FollowUpPage, FollowUpRowsAt, FollowUpSummary, FollowUpSummaryAt, MyFollowUp, MyFollowUpCounts, OpenLead, OpenTask, OpenTicket, SlaState,
@@ -40,6 +40,7 @@ import { FLASH_CARD_ORDER, FLASH_LABELLED_DIMS, overviewOf, splitItemsOf, status
 import { dateKeyInZone } from "@/lib/time";
 import { activeFromDb, activeNowFromDb, activeRowsFromDb } from "@/lib/active";
 import { churnCardFromDb, SUBSCRIPTIONS_PAGE_ROWS, subscriptionRowsFromDb, subscriptionsPageFromDb } from "@/lib/subscriptions";
+import { PAYMENTS_PAGE_ROWS, paymentRowsFromDb, paymentsPageFromDb } from "@/lib/payments";
 
 /**
  * CmaData against Postgres, as cma_app (migration 0002).
@@ -589,14 +590,39 @@ type TeamRow = {
   needs_correction: boolean;
   has_correction: boolean;
   sessions: number;
+  self_corrected?: boolean;
 };
+
+/**
+ * A self-correction (addition 0010e): a correction whose approver is the day's own person, which the database allows only
+ * to a holder of workday.correct_own. Read in the same statement as the rows cma.team_hours (or cma.team_day) has already
+ * permitted, under row-level security; only a day that has a correction is looked at (by the workday's unique key and
+ * time_event_workday_idx). The test is the definition (docs/definitions.md, Self-correction): any correction whose approver
+ * is the day's person, so a withdrawal of an import batch (cma.void_import_batch, tenant.configure) by a person whose own
+ * imported days it voids is one too, as it was before 0010e. Works on a database before 0010e as well
+ */
+// A scalar subquery, never exists(): the functions declare no rows (1,000 estimated), and at that estimate an exists may be
+// planned hashed, over every correction of the tenant (night N06); a scalar subquery stays one index probe per row
+const SELF_CORRECTED = `t.has_correction and coalesce((
+           select true from cma.workday w
+           join cma.time_event e on e.tenant_id = w.tenant_id and e.workday_id = w.id
+           where w.tenant_id = cma.current_tenant_id() and w.user_id = t.user_id and w.business_date = t.business_date
+             and e.source = 'correction' and e.approved_by = t.user_id
+           limit 1), false) as self_corrected`;
+
+/** cma.team_day in its own order, each correction marked when its approver is the day's person ($1, the person asked) */
+const TEAM_DAY = `select d.*,
+       d.source = 'correction' and coalesce((select true from cma.time_event e
+         where e.tenant_id = cma.current_tenant_id() and e.id = d.event_id and e.approved_by = $1::uuid), false) as is_self_correction
+    from cma.team_day($1::uuid, $2::date) d
+   order by d.occurred_at, d.recorded_at, d.event_id`;
 
 /**
  * cma.team_hours in the function's own order, with each day's sessions (the effective clock-ins of the person's
  * day, addition 0008zp) as the function's last column since addition 0008zs: the summary computes them once for
  * the days asked, where the web counted them per row before. `args` are the call's bound parameters, never caller text
  */
-const TEAM_HOURS = (args: string) => `select t.*
+const TEAM_HOURS = (args: string) => `select t.*, ${SELF_CORRECTED}
     from cma.team_hours(${args}) t
    order by t.business_date, t.display_name, t.user_id`;
 
@@ -611,6 +637,7 @@ type EventRow = {
   supersedes_event_id: string | null;
   reason: string | null;
   approved_by_name: string | null;
+  is_self_correction?: boolean;
   is_effective: boolean;
   import_batch_key: string | null;
   hours_market_code?: string | null;
@@ -631,6 +658,7 @@ function toTeamDay(r: TeamRow): TeamDay {
     isCapped: r.is_capped,
     needsCorrection: r.needs_correction,
     hasCorrection: r.has_correction,
+    selfCorrected: r.self_corrected ?? false,
     sessions: r.sessions,
   };
 }
@@ -647,6 +675,7 @@ function toTimeEvent(r: EventRow): TimeEvent {
     supersedes: r.supersedes_event_id,
     reason: r.reason,
     approvedByName: r.approved_by_name,
+    isSelfCorrection: r.is_self_correction ?? false,
     isEffective: r.is_effective,
     importBatchKey: r.import_batch_key ?? null,
     hoursMarket: r.hours_market_code ?? null,
@@ -663,7 +692,7 @@ async function readHoursMarkets(q: Querier): Promise<HoursMarket[]> {
 
 async function readTeamDay(q: Querier, userId: string, date: DateKey): Promise<TeamDayDetail> {
   const day = await q.query<TeamRow>(TEAM_HOURS("$2::date, $2::date, $1::uuid"), [userId, date]);
-  const events = await q.query<EventRow>(`select * from cma.team_day($1::uuid, $2::date)`, [userId, date]);
+  const events = await q.query<EventRow>(TEAM_DAY, [userId, date]);
   // Correct day's Market column offers every hours market, an inactive one included (a past day may hold one)
   return { day: day.rows[0] ? toTeamDay(day.rows[0]) : null, events: events.rows.map(toTimeEvent), hoursMarkets: await readHoursMarkets(q) };
 }
@@ -3910,6 +3939,32 @@ export const postgresData: CmaData = {
     });
   },
 
+  async getCallsPerTag(me, range, filter, opts): Promise<CallsPerTag> {
+    const withTotals = opts?.withTotals ?? true;
+    const withConnections = opts?.withConnections ?? true;
+    assertReportRange(range);
+    return withTenant(ctx(me), async (q) => {
+      // the function checks the permission, the range and the filters first; its total row counts the same calls as its
+      // tag rows (one pass), equal to cma.calls_figures_of's (db/247 E4)
+      const r = await q.query<{ row_kind: "tag" | "untagged" | "total"; tag_key: string | null; tag_name: string | null; meaning: TagMeaning | null;
+        is_counted: boolean | null; outbound: number; inbound: number; calls: number }>(
+        `select * from cma.calls_per_tag($1::date, $2::date, $3, $4, $5)`, [range.from, range.to, filter.market, filter.line, withTotals]);
+      // the connection check only when asked: Reports → Calls has it from its overview
+      const telephony = withConnections ? (await readConnections(q)).telephony : null;
+      const counts = (x: { outbound: number; inbound: number; calls: number } | undefined): CallsByDirection =>
+        ({ outbound: x?.outbound ?? 0, inbound: x?.inbound ?? 0, calls: x?.calls ?? 0 });
+      const total = r.rows.find((x) => x.row_kind === "total");
+      return {
+        ...range, filter, telephony,
+        rows: telephony !== false ? r.rows.filter((x) => x.row_kind === "tag").map((x) => ({
+          tagKey: x.tag_key!, tagName: x.tag_name!, meaning: x.meaning, isCounted: x.is_counted ?? true, ...counts(x),
+        })) : [],
+        untagged: counts(r.rows.find((x) => x.row_kind === "untagged")),
+        totals: withTotals ? counts(total) : null,
+      };
+    });
+  },
+
   async getCallsPerAgent(me, range, filter): Promise<CallsPerAgent> {
     assertReportRange(range);
     return withTenant(ctx(me), async (q) => {
@@ -4270,6 +4325,35 @@ export const postgresData: CmaData = {
     await withTenant(ctx(me), async (q) => {
       await q.query(`select cma.subscription_file_record($1, $2, $3::uuid, $4, $5, $6, $7, $8::date, $9::date)`,
         [part, filter.market, filter.store, filter.proposition, filter.interval, measure, rows, range?.from ?? null, range?.to ?? null]);
+    });
+  },
+
+  async getPaymentsPage(me, query): Promise<PaymentsPage> {
+    return withTenant(ctx(me), async (q) => {
+      // the page in one read from the subscription facts' stored takes (addition 0009zy): the function checks the
+      // permission and the filters first. One statement, one transaction
+      const j = one((await q.query<{ j: Record<string, unknown> }>(
+        `select cma.payments_page($1, $2::uuid, $3, $4, $5::date, $6::date, $7, $8, $9, $10) as j`,
+        [query.market, query.store, query.proposition, query.interval, query.from, query.to, query.state, query.sort, query.descending, query.page ?? 1])).rows,
+      "payments_page").j;
+      return paymentsPageFromDb(j, { from: query.from, to: query.to, filter: { market: query.market, store: query.store, proposition: query.proposition, interval: query.interval } });
+    });
+  },
+
+  async getPaymentRows(me, query): Promise<PaymentRowsList> {
+    return withTenant(ctx(me), async (q) => {
+      const j = one((await q.query<{ j: Record<string, unknown> }>(
+        `select cma.payment_rows($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10) as j`,
+        [query.market, query.store, query.proposition, query.interval, query.state, query.sort, query.descending, query.page, PAYMENTS_PAGE_ROWS,
+          query.file === true])).rows, "payment_rows").j;
+      return paymentRowsFromDb(j);
+    });
+  },
+
+  async recordPaymentFile(me, part, filter, state, rows, range): Promise<void> {
+    await withTenant(ctx(me), async (q) => {
+      await q.query(`select cma.payment_file_record($1, $2, $3::uuid, $4, $5, $6, $7, $8::date, $9::date)`,
+        [part, filter.market, filter.store, filter.proposition, filter.interval, state, rows, range?.from ?? null, range?.to ?? null]);
     });
   },
 

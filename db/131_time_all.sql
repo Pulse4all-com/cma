@@ -37,6 +37,11 @@
 -- 2 ('page (called, page 2)', a set of its own: a tab or a further page is a load of its own), the page over this month
 -- in part a (the default view, read again every minute while open), and the API's figures, deals list and rows, each a
 -- set of its own; all but the rows need 242 (before it the functions do not exist: they read FAIL).
+-- Since addition 0009zw (246_calls_per_tag.sql) Reports → Calls streams Calls per tag after its first paint: its read is a
+-- set of its own ('calls per tag {P}', the page's read without totals), and the API's read with its total row ('calls api
+-- {P}') another; both need 246 (before it they read FAIL).
+-- Since addition 0009zy (250_payments_page.sql) Customers → Payments' page, its list and file are timed in part a, each
+-- needing 250 (before it they read FAIL).
 -- Prod is the proof; dev's shared core is for
 -- information. The pledge reads need pledges.view, which no default role holds: in a tenant where no person holds it they
 -- read skip, as any read without such a person. A per-person read (email, orders, attempts and deals per person) needs
@@ -341,7 +346,9 @@ insert into pg_temp.reads_0131 (part, page, name, sql, cls, perms) values
 -- Waiting for you reads the three counts since addition 0009u (cma.my_follow_up_counts); the rows are /me/follow-up's
 ('a', 'welcome agent', 'waiting for you', $q$select * from cma.my_follow_up_counts()$q$, 'agent', array['leads.accept', 'workday.own']),
 ('a', 'my follow-up', 'my rows', $q$select cma.my_follow_up()$q$, 'agent', array['leads.accept', 'workday.own']),
-('a', 'welcome manager', 'team hours 31 days', $q$select t.* from cma.team_hours(date '{today}' - 31, date '{today}' - 1, null) t order by t.business_date, t.display_name, t.user_id$q$, 'agent', array['workday.team']),
+-- Team hours' two rows read the web's statement since addition 0010e (262): the Self-corrected flag per corrected day
+-- (postgres.ts SELF_CORRECTED), one index probe per row in the same statement
+('a', 'welcome manager', 'team hours 31 days', $q$select t.*, t.has_correction and coalesce((select true from cma.workday w join cma.time_event e on e.tenant_id = w.tenant_id and e.workday_id = w.id where w.tenant_id = cma.current_tenant_id() and w.user_id = t.user_id and w.business_date = t.business_date and e.source = 'correction' and e.approved_by = t.user_id limit 1), false) as self_corrected from cma.team_hours(date '{today}' - 31, date '{today}' - 1, null) t order by t.business_date, t.display_name, t.user_id$q$, 'agent', array['workday.team']),
 ('a', 'welcome manager', 'follow-up summary', $q$select * from cma.follow_up_summary()$q$, 'agent', array['monitoring.live', 'performance.team', 'workday.team']),
 ('a', 'welcome admin', 'roles', $q$select * from cma.roles()$q$, 'agent', array['users.manage_all']),
 ('a', 'my hours', 'own days 7 days', $q$select s.business_date, s.status, s.started_at, s.ended_at, s.working_seconds,
@@ -364,7 +371,7 @@ insert into pg_temp.reads_0131 (part, page, name, sql, cls, perms) values
 ('a', 'team people', 'linked accounts', $q$select * from cma.linked_account_systems(), cma.linked_accounts()$q$, 'agent', array['users.manage_agents', 'users.manage_all']),
 ('a', 'team people', 'invitations', $q$select * from cma.invitations()$q$, 'agent', array['users.manage_agents', 'users.manage_all']),
 ('a', 'team hours', 'team people', $q$select * from cma.team_people()$q$, 'agent', array['workday.team']),
-('a', 'team hours', 'team hours 7 days', $q$select t.* from cma.team_hours(date '{today}' - 6, '{today}', null) t order by t.business_date, t.display_name, t.user_id$q$, 'agent', array['workday.team']),
+('a', 'team hours', 'team hours 7 days', $q$select t.*, t.has_correction and coalesce((select true from cma.workday w join cma.time_event e on e.tenant_id = w.tenant_id and e.workday_id = w.id where w.tenant_id = cma.current_tenant_id() and w.user_id = t.user_id and w.business_date = t.business_date and e.source = 'correction' and e.approved_by = t.user_id limit 1), false) as self_corrected from cma.team_hours(date '{today}' - 6, '{today}', null) t order by t.business_date, t.display_name, t.user_id$q$, 'agent', array['workday.team']),
 ('a', 'roster week', 'roster week', $q$select * from cma.roster_week('{monday}', null)$q$, 'agent', array['roster.manage']),
 ('a', 'roster week', 'roster people', $q$select * from cma.roster_people('{monday}', null)$q$, 'agent', array['roster.manage']),
 ('a', 'roster week', 'roster entries', $q$select * from cma.roster_entries('{monday}', null)$q$, 'agent', array['roster.manage']),
@@ -464,6 +471,17 @@ insert into pg_temp.reads_0131 (part, page, name, sql, cls, perms) values
 ('a', 'subscriptions filtered', 'page under a market, no proposition and the monthly group', $q$select cma.subscriptions_page((select min(t.market) from cma.subscription_take t where t.tenant_id = cma.current_tenant_id()), null, 'none', 'monthly', (date '{month}' - interval '12 months')::date, date '{month}')$q$, 'list', array['reports.view', 'performance.team']),
 ('a', 'subscriptions further page', 'list page 2', $q$select cma.subscription_rows(null, null, null, null, 'total', 'monthly_amount', true, 2, 50, false)$q$, 'list', array['reports.view', 'performance.team']),
 ('a', 'subscriptions file', 'records file of the Total subscriptions', $q$select cma.subscription_rows(null, null, null, null, 'total', 'monthly_amount', true, 1, 50, true)$q$, 'overview', array['reports.view', 'performance.team']),
+-- Customers → Payments (addition 0009zy): the page makes one read from the same stored takes (cma.payments_page: the
+-- tiles, the Failed rate by month, the stores' starts, the table by payment instrument and the list's first page) over
+-- its default range and the longest range; the same read under a market and an interval with the list of all five
+-- payment states; the list's further page (cma.payment_rows, page 2) and the records file (every subscription of the five
+-- payment states), each a page of its own. They need 250_payments_page.sql: before it the functions do not exist and the
+-- rows read FAIL. Class list (300 ms), as Subscriptions'
+('a', 'payments', 'page (stored takes, the default range)', $q$select cma.payments_page(null, null, null, null, (date '{month}' - interval '12 months')::date, date '{month}')$q$, 'list', array['reports.view', 'performance.team']),
+('a', 'payments longest range', 'page over customers.history_months complete months and the current one', $q$select cma.payments_page(null, null, null, null, (date '{month}' - make_interval(months => cma.setting_of(cma.current_tenant_id(), 'customers.history_months')::integer))::date, date '{month}')$q$, 'list', array['reports.view', 'performance.team']),
+('a', 'payments filtered', 'page under a market and the monthly group, all five payment states', $q$select cma.payments_page((select min(t.market) from cma.subscription_take t where t.tenant_id = cma.current_tenant_id()), null, null, 'monthly', (date '{month}' - interval '12 months')::date, date '{month}', 'all')$q$, 'list', array['reports.view', 'performance.team']),
+('a', 'payments further page', 'list page 2, all five payment states', $q$select cma.payment_rows(null, null, null, null, 'all', 'amount_at_risk', true, 2, 50, false)$q$, 'list', array['reports.view', 'performance.team']),
+('a', 'payments file', 'records file of all five payment states', $q$select cma.payment_rows(null, null, null, null, 'all', 'amount_at_risk', true, 1, 50, true)$q$, 'overview', array['reports.view', 'performance.team']),
 -- Speed to lead's page over this month to today (addition 0009zu): the view a plain visit opens, and the one the page
 -- reads again every 60 seconds while it is open
 ('a', 'speed to lead this month', 'page (not called yet, first page)', $q$select cma.speed_to_lead_page(date_trunc('month', x.today)::date, x.today, null, 'day', 'not_called', 50, 0) from (select (now() at time zone t.timezone)::date as today from cma.tenant t where t.id = cma.current_tenant_id()) x$q$, 'overview', array['reports.view', 'performance.team']),
@@ -492,6 +510,12 @@ insert into pg_temp.reads_0131 (part, page, name, sql, cls, perms) values
 ('b', 'calls {P}', 'overview by line', $q$select * from cma.calls_overview('{f}', '{t}', null, null, 'line') where period = 'current' and group_key is not null$q$, 'overview', array['reports.view', 'performance.team']),
 ('b', 'calls {P}', 'history start', $q$select cma.telephony_history_start()$q$, 'agent', array['reports.view', 'performance.team']),
 ('b', 'calls {P}', 'tag use', $q$select * from cma.calls_tag_use('{f}', '{t}', null, null, 'day')$q$, 'overview', array['reports.view', 'performance.team']),
+-- Calls per tag (addition 0009zw): the page streams it after its first paint (0008zy: a set of its own, not part of
+-- calls {P}) and takes its totals from the overview (totals false); the API's read counts its total row from the same
+-- calls (local, three times prod's volume, one CPU, eight calls a session, 26 November 2026: a month, the page's read
+-- 720-760 ms, the API's 640-760, the tag use's 530-690; both over this budget at that volume, as the tag use already is)
+('b', 'calls per tag {P}', 'calls per tag', $q$select * from cma.calls_per_tag('{f}', '{t}', null, null, false)$q$, 'overview', array['reports.view', 'performance.team']),
+('b', 'calls api {P}', 'calls per tag with totals', $q$select * from cma.calls_per_tag('{f}', '{t}', null, null, true)$q$, 'overview', array['reports.view', 'performance.team']),
 ('b', 'calls per agent {P}', 'per person', $q$select * from cma.calls_per_person('{f}', '{t}', null, null)$q$, 'overview', array['performance.team']),
 ('b', 'calls per agent {P}', 'tags per person', $q$select * from cma.calls_per_person_tags('{f}', '{t}', null, null)$q$, 'overview', array['performance.team']),
 ('b', 'inbound {P}', 'inbound service', $q$select * from cma.inbound_service('{f}', '{t}', 'day')$q$, 'overview', array['reports.view', 'performance.team']),

@@ -263,6 +263,8 @@ const en = {
     needsCorrection: "Needs a correction",
     corrected: "Corrected afterwards",
     ownDay: "Someone else corrects your own day",
+    selfCorrected: "Self-corrected",
+    selfCorrectedHint: "The person corrected their own day",
     keysHint: "Down or Up enters the table, the arrows choose a day, Enter opens it, A adds a day",
     empty: "No hours in this period",
     emptyToCorrect: "No days to correct in this period",
@@ -366,7 +368,8 @@ const en = {
     overallHint: "Not call center work: counted for the overall picture",
     speed: "Speed to lead",
     speedHint: "Median business minutes to the first attempt",
-    speedDetail: "{pct} within target · {open} not called yet",
+    speedWithin: "{pct} within target",
+    speedOpen: "{open} not called yet",
     calls: "Calls",
     callsHint: "{in} in · {out} out",
     shop: "First orders",
@@ -724,7 +727,9 @@ const en = {
     tagTableMarket: "Tags per market",
     tagTableLine: "Tags per line",
     conversations: "Conversations",
-    tagNote: "A conversation with two tags counts under each. Untagged: a call without any tag, missed calls included, as a share of all calls; a tag that does not count still makes a call tagged. Which tags count, and what each means, is set on Configuration, Sources.",
+    perTagTitle: "Calls per tag, whole period",
+    perTagTag: "Tag",
+    tagNote: "A conversation with two tags counts under each. Untagged: a call without any tag, missed calls included, as a share of all calls; a tag that does not count still makes a call tagged. Calls per tag counts every call, the conversations above only conversations. Which tags count, and what each means, is set on Configuration, Sources.",
     empty: "No calls in this period",
     noConversations: "No conversations in this period",
   },
@@ -1927,8 +1932,8 @@ const en = {
     intro_subscriptions: "The subscriptions per store and status, and how they move.",
     fedBy_subscriptions: "The subscription app of each store: its subscriptions and their events.",
     link_subscriptions: "Today in Flash: Active subscriptions",
-    intro_payments: "The financial status of store orders, and the renewals of subscriptions.",
-    fedBy_payments: "The financial status the store gives each order, and the subscription app's renewals and failed renewals.",
+    intro_payments: "The payment state of the subscription base over months, and what is at risk.",
+    fedBy_payments: "The subscription facts' take of the subscription app: each subscription's payment state, the amount at risk and the moves to failed.",
     link_payments: "Today in Flash: Payments",
     intro_compliance: "Complaints, vulnerable cases and the checks required on calls.",
     fedBy_compliance: "The complaint and vulnerable-case tickets in the customer records, and the checks a market's regulator requires on calls, from the telephony system. When built, a case shows only its status and a link to the customer records.",
@@ -2215,6 +2220,12 @@ const en = {
     callsTag: "Conversations carrying this tag, and their share of the row's conversations. A conversation with two tags counts under each.",
     callsTagNotCounted: "Conversations carrying this tag, and their share of the row's conversations. This tag does not count, so it is left out of the tags per agent.",
     callsOther: "Conversations carrying one of the tags without a column of their own, and their share of the row's conversations.",
+    callsPerTag: "Every call in the period per tag, outbound and inbound, connected or not, missed calls included. A call with two tags counts under each, so the rows can add up to more than the total.",
+    callsPerTagTag: "The tag on the call in the telephony system, any tag, also one that does not count (marked so). A tag removed from a call no longer counts for it.",
+    callsPerTagOutbound: "Outbound calls carrying this tag, connected or not, and their share of all outbound calls in the period.",
+    callsPerTagInbound: "Inbound calls carrying this tag, answered or missed, and their share of all inbound calls in the period.",
+    callsPerTagTotal: "Calls carrying this tag in either direction, and their share of all calls in the period. The total row is every call in the period, not the sum of the rows.",
+    callsPerTagUntagged: "Calls without any tag, missed calls included, and their share of the column's calls. A tag that does not count still makes a call tagged.",
     agentName: "The person whose telephony user made or took the calls, linked on People. Sorted by name, never ranked.",
     agentAnswered: "Inbound calls this person picked up.",
     agentInboundAvg: "Average talk time per answered inbound call.",
@@ -3032,6 +3043,7 @@ const en = {
     allowsNone: "Your role allows nothing yet",
     "allow.workday.own": "Clock in and out and set your own status",
     "allow.workday.team": "See and correct the team's time and statuses",
+    "allow.workday.correct_own": "Correct and remove your own day",
     "allow.workday.export": "Download hours and status changes as files",
     "allow.workday.close_forgotten": "End forgotten workdays (the system's scheduler)",
     "allow.roster.view": "See published rosters",
@@ -3090,6 +3102,8 @@ const en = {
     byCorrection: "Correction by",
     replaced: "Replaced",
     cancelledRow: "Removed by a correction",
+    selfCorrected: "Self-corrected",
+    selfCorrectedHint: "The person corrected their own day",
     problemTime: "Enter a time as hh:mm",
     problemGap: "This time does not exist on this date because of the clock change",
     problemAmbiguous: "This time occurs twice on this date because of the clock change. Choose which one.",
@@ -4164,6 +4178,13 @@ const en = {
     idHint: "Your supervisor needs this id to add you. It identifies your account, nothing else.",
     useAnother: "Use another account",
   },
+  // A sign-in that ended while the tab was open (brief N07, WP8): a request was answered 401, the polls have stopped.
+  // Never "session": that word is a stretch of a workday (docs/definitions.md, Session)
+  sessionExpired: {
+    title: "You are signed out",
+    body: "Your sign-in to the Workspace has ended. Sign in again to go on where you were.",
+    reload: "Sign in again",
+  },
   // The two boundaries of app/ (the IT audit of 17 October 2026): a page that could not be rendered, an address that is no page
   errorPage: {
     title: "This page could not be loaded",
@@ -4321,7 +4342,7 @@ const en = {
     h_installed_base: "Devices the asset register holds, in the field or in stock, with their maintenance items past due or due within three months.",
     h_churn: "Subscriptions that moved into an ended status in the period, once per day, per market and reason. Not the cancellation requests.",
     h_orders: "Store orders created in the period, test and deleted orders left out, with their units and totals less refunds per currency.",
-    h_payments: "Two sources, labelled as such: each order's payment status as the shop states it, and the subscription app's renewals and failed renewals.",
+    h_payments: "Two sources, labelled as such: each order's financial status as the shop states it, and the subscription app's renewals and failed renewals.",
     h_open_deals: "Deals of counted pipelines that are not closed or deleted, with their age in days.",
     h_open_tickets: "Tickets of counted pipelines that are not closed, per ticket queue (the pipeline) and stage, with their age in days.",
     h_open_tasks: "Tasks whose status is not done, with the overdue ones.",
@@ -4762,6 +4783,46 @@ const en = {
     h_list: "One row per subscription of the take: the subscription app's id and number, codes, the monthly amount in its currency, its age since the subscription app created it, and a link to the contact. Never a name or an email.",
     h_placeholder: "This part needs a take the subscription facts do not hold yet: it is not computed from the subscription app's events on the page.",
   },
+  // Customers → Payments (addition 0009zy): read by its page alone (paymentsCopy), beside Customers → Subscriptions'
+  // words for what the two pages share (the filters, the states, the list's columns, the notices)
+  payments: {
+    title: "Payments",
+    intro: "The payment state of the subscription base: which subscriptions are paid, in retry, charged back, awaiting payment or failed, what is at risk, and the failed rate over months. Flash shows the financial status of orders and the renewals per market and day.",
+    openFlash: "Open Flash's Payments overview",
+    tile_atRisk: "Amount at risk",
+    atRiskLine: "{n} subscriptions",
+    atRiskOne: "1 subscription",
+    noAtRisk: "Nothing at risk",
+    stateShare: "{share} of {total}",
+    overdueLine: "{n} overdue",
+    openState: "Show in the list",
+    piNote: "The failed rate by month is per store: the proposition and billing interval filters do not narrow it. The tiles, the table by payment instrument and the list follow every filter.",
+    ratesTitle: "Failed rate by month",
+    ratesChartLabel: "Failed rate per market and month",
+    crossTitle: "Payment state by payment instrument",
+    stateCol: "Payment state",
+    totalCol: "Total",
+    flowsTitle: "Renewals, chargebacks and refunds by month",
+    flowsFedBy: "Fed by: per store and month the renewals paid at the first attempt, recovered and not recovered, the chargebacks and the refunds, once the subscription facts are refreshed by what changed.",
+    listTitle: "Subscriptions by payment state",
+    state_at_risk: "Amount at risk",
+    state_all: "All five payment states",
+    col_since: "Since",
+    col_overdue: "Overdue",
+    col_return_code: "Return code",
+    col_instrument: "Payment instrument",
+    col_amount_at_risk: "Amount at risk",
+    yes: "Yes",
+    no: "No",
+    noRows: "No subscription of this payment state matches these filters",
+    h_state: "The subscriptions whose payment state is {state} now, out of every subscription in one of the five payment states (Paid, In retry, Charged back, Awaiting payment, Failed); Paused and Canceled are not on this page. From the subscription facts' take, as of Refreshed at.",
+    h_awaiting: "A renewal by invoice that is not paid yet; overdue once the subscription app said so. Only stores whose subscription app sends invoice events have this state.",
+    h_atRisk: "The amount per cycle of the subscriptions In retry, Failed, Charged back or overdue Awaiting payment, per currency and never added across currencies; the euro line uses the tenant's indicative rates and appears only when every currency has one. Not an amount charged back and not a payment in the finance system.",
+    h_failedRate: "The subscriptions that moved to failed in the last complete month divided by the Total subscriptions at the end of the month before, over the stores whose rates have started; the same figure as on Subscriptions.",
+    h_rates: "Failed rate per market and complete month: the month's moved-to-failed subscriptions over the Total subscriptions at the previous month end, counted from each store's start month.",
+    h_cross: "The subscriptions in each payment state by the type of their payment instrument in the subscription app; Unknown where the subscription app did not give one.",
+    h_list: "One row per subscription in the chosen payment state: the subscription app's id and number, codes, since when it holds its payment state, the chargeback's return code, the amount at risk in its currency, and a link to the contact. Never a name or an email.",
+  },
   fleet: {
     intro: "The devices in the field on a map by postcode area, their monitoring state and the devices that need attention.",
     previewBadge: "Preview",
@@ -4827,11 +4888,13 @@ type AllCopy = Deep<typeof en>;
  * routes' HTML (verify/perf.json's html_kb). Only the Active page reads its words, through activeCopy below; they stay
  * in the two dictionaries here, so verify:copy checks them like every other word
  */
-export type Copy = Omit<AllCopy, "active" | "subscriptions">;
+export type Copy = Omit<AllCopy, "active" | "subscriptions" | "payments">;
 /** The words of Customers → Active (addition 0009l), read by its page alone */
 export type ActiveCopy = AllCopy["active"];
 /** The words of Customers → Subscriptions (addition 0009zh), read by its page alone, as Active's */
 export type SubscriptionsCopy = AllCopy["subscriptions"];
+/** The words of Customers → Payments (addition 0009zy), read by its page alone, as Subscriptions' */
+export type PaymentsCopy = AllCopy["payments"];
 
 const nl = {
   app: {
@@ -5083,6 +5146,8 @@ const nl = {
     needsCorrection: "Correctie nodig",
     corrected: "Achteraf gecorrigeerd",
     ownDay: "Je eigen dag corrigeert iemand anders",
+    selfCorrected: "Zelf gecorrigeerd",
+    selfCorrectedHint: "De persoon heeft de eigen dag gecorrigeerd",
     keysHint: "Pijl omlaag of omhoog gaat naar de tabel, de pijlen kiezen een dag, Enter opent hem, A voegt een dag toe",
     empty: "Geen uren in deze periode",
     emptyToCorrect: "Geen dagen om te corrigeren in deze periode",
@@ -5186,7 +5251,8 @@ const nl = {
     overallHint: "Geen callcenterwerk: geteld voor het totaalbeeld",
     speed: "Snelheid tot lead",
     speedHint: "Mediaan in kantoorminuten tot de eerste poging",
-    speedDetail: "{pct} binnen de norm · {open} nog niet gebeld",
+    speedWithin: "{pct} binnen de norm",
+    speedOpen: "{open} nog niet gebeld",
     calls: "Gesprekken",
     callsHint: "{in} in · {out} uit",
     shop: "Eerste bestellingen",
@@ -5544,7 +5610,9 @@ const nl = {
     tagTableMarket: "Tags per markt",
     tagTableLine: "Tags per lijn",
     conversations: "Gevoerde gesprekken",
-    tagNote: "Een gevoerd gesprek met twee tags telt bij allebei. Zonder tag: een gesprek zonder enige tag, gemiste gesprekken meegeteld, als aandeel van alle gesprekken; een tag die niet meetelt maakt een gesprek toch getagd. Welke tags meetellen, en wat elke tag betekent, stel je in bij Configuratie, Bronnen.",
+    perTagTitle: "Gesprekken per tag, hele periode",
+    perTagTag: "Tag",
+    tagNote: "Een gevoerd gesprek met twee tags telt bij allebei. Zonder tag: een gesprek zonder enige tag, gemiste gesprekken meegeteld, als aandeel van alle gesprekken; een tag die niet meetelt maakt een gesprek toch getagd. Gesprekken per tag telt elk gesprek, de tags hierboven alleen gevoerde gesprekken. Welke tags meetellen, en wat elke tag betekent, stel je in bij Configuratie, Bronnen.",
     empty: "Geen gesprekken in deze periode",
     noConversations: "Geen gevoerde gesprekken in deze periode",
   },
@@ -6736,8 +6804,8 @@ const nl = {
     intro_subscriptions: "De abonnementen per winkel en status, en hoe ze bewegen.",
     fedBy_subscriptions: "De abonnementen-app van elke winkel: de abonnementen en hun gebeurtenissen.",
     link_subscriptions: "Vandaag in Flash: Actieve abonnementen",
-    intro_payments: "De financiële status van winkelorders, en de verlengingen van abonnementen.",
-    fedBy_payments: "De financiële status die de winkel aan elke order geeft, en de verlengingen en mislukte verlengingen van de abonnementen-app.",
+    intro_payments: "De betaalstand van het abonnementenbestand per maand, en wat er risico loopt.",
+    fedBy_payments: "De take van de abonnementsfeiten uit de abonnementen-app: de betaalstand van elk abonnement, het bedrag met betaalrisico en de overgangen naar mislukt.",
     link_payments: "Vandaag in Flash: Betalingen",
     intro_compliance: "Klachten, kwetsbare gevallen en de verplichte controles op gesprekken.",
     fedBy_compliance: "De tickets voor klachten en kwetsbare gevallen in de klantgegevens, en de controles die de toezichthouder van een markt op gesprekken verplicht, uit het telefoniesysteem. Eenmaal gebouwd toont een zaak alleen de status en een link naar de klantgegevens.",
@@ -7024,6 +7092,12 @@ const nl = {
     callsTag: "Gevoerde gesprekken met deze tag, en hun aandeel in de gevoerde gesprekken van de rij. Een gesprek met twee tags telt bij allebei.",
     callsTagNotCounted: "Gevoerde gesprekken met deze tag, en hun aandeel in de gevoerde gesprekken van de rij. Deze tag telt niet mee en staat dus niet bij de tags per agent.",
     callsOther: "Gevoerde gesprekken met een van de tags zonder eigen kolom, en hun aandeel in de gevoerde gesprekken van de rij.",
+    callsPerTag: "Elk gesprek in de periode per tag, uitgaand en inkomend, verbonden of niet, gemiste gesprekken meegeteld. Een gesprek met twee tags telt bij allebei, dus de rijen kunnen optellen tot meer dan het totaal.",
+    callsPerTagTag: "De tag op het gesprek in het telefoniesysteem, elke tag, ook een die niet meetelt (zo gemarkeerd). Een tag die van een gesprek is gehaald, telt er niet meer voor.",
+    callsPerTagOutbound: "Uitgaande gesprekken met deze tag, verbonden of niet, en hun aandeel in alle uitgaande gesprekken van de periode.",
+    callsPerTagInbound: "Inkomende gesprekken met deze tag, aangenomen of gemist, en hun aandeel in alle inkomende gesprekken van de periode.",
+    callsPerTagTotal: "Gesprekken met deze tag in beide richtingen, en hun aandeel in alle gesprekken van de periode. De totaalrij is elk gesprek van de periode, niet de som van de rijen.",
+    callsPerTagUntagged: "Gesprekken zonder enige tag, gemiste gesprekken meegeteld, en hun aandeel in de gesprekken van de kolom. Een tag die niet meetelt maakt een gesprek toch getagd.",
     agentName: "De persoon van wie de telefoniegebruiker de gesprekken voerde, gekoppeld bij Mensen. Op naam gesorteerd, nooit gerangschikt.",
     agentAnswered: "Inkomende gesprekken die deze persoon heeft aangenomen.",
     agentInboundAvg: "Gemiddelde gesprekstijd per aangenomen inkomend gesprek.",
@@ -7838,6 +7912,7 @@ const nl = {
     allowsNone: "Je rol staat nog niets toe",
     "allow.workday.own": "In- en uitklokken en je eigen status kiezen",
     "allow.workday.team": "De tijd en statussen van het team zien en corrigeren",
+    "allow.workday.correct_own": "Je eigen dag corrigeren en verwijderen",
     "allow.workday.export": "Uren en statuswisselingen als bestand downloaden",
     "allow.workday.close_forgotten": "Vergeten werkdagen afsluiten (de planner van het systeem)",
     "allow.roster.view": "Gepubliceerde roosters zien",
@@ -7896,6 +7971,8 @@ const nl = {
     byCorrection: "Correctie door",
     replaced: "Vervangen",
     cancelledRow: "Verwijderd door een correctie",
+    selfCorrected: "Zelf gecorrigeerd",
+    selfCorrectedHint: "De persoon heeft de eigen dag gecorrigeerd",
     problemTime: "Vul een tijd in als uu:mm",
     problemGap: "Deze tijd bestaat niet op deze datum door de klokwisseling",
     problemAmbiguous: "Deze tijd komt twee keer voor op deze datum door de klokwisseling. Kies welke.",
@@ -8963,6 +9040,11 @@ const nl = {
     idHint: "Je supervisor heeft dit id nodig om je toe te voegen. Het identificeert je account, meer niet.",
     useAnother: "Ander account gebruiken",
   },
+  sessionExpired: {
+    title: "Je bent uitgelogd",
+    body: "Je aanmelding bij de Workspace is verlopen. Meld je opnieuw aan om verder te gaan waar je was.",
+    reload: "Opnieuw aanmelden",
+  },
   errorPage: {
     title: "Deze pagina kon niet worden geladen",
     body: "Er ging iets mis aan onze kant. Probeer het opnieuw, of ga naar Welkom.",
@@ -9119,7 +9201,7 @@ const nl = {
     h_installed_base: "Apparaten in het assetregister, in het veld of op voorraad, met hun achterstallige onderhoudsitems of items die binnen drie maanden vervallen.",
     h_churn: "Abonnementen die in de periode naar een beëindigde status gingen, één keer per dag, per markt en reden. Niet de opzegverzoeken.",
     h_orders: "Webwinkelbestellingen aangemaakt in de periode, zonder test- en verwijderde bestellingen, met hun stuks en totalen min terugbetalingen per valuta.",
-    h_payments: "Twee bronnen, zo benoemd: de betaalstatus van elke bestelling zoals de webwinkel die geeft, en de verlengingen en mislukte verlengingen van de abonnementen-app.",
+    h_payments: "Twee bronnen, zo benoemd: de financiële status van elke bestelling zoals de webwinkel die geeft, en de verlengingen en mislukte verlengingen van de abonnementen-app.",
     h_open_deals: "Deals van meetellende pijplijnen die niet gesloten of verwijderd zijn, met hun leeftijd in dagen.",
     h_open_tickets: "Tickets van meetellende pijplijnen die niet gesloten zijn, per ticketwachtrij (de pijplijn) en fase, met hun leeftijd in dagen.",
     h_open_tasks: "Taken waarvan de status niet klaar is, met die te laat zijn.",
@@ -9555,6 +9637,46 @@ const nl = {
     h_list: "Eén rij per abonnement van de take: de id en het nummer uit de abonnementen-app, codes, het maandbedrag in zijn valuta, de leeftijd sinds de abonnementen-app het aanmaakte, en een link naar het contact. Nooit een naam of e-mailadres.",
     h_placeholder: "Dit deel heeft een take nodig die de abonnementsfeiten nog niet hebben: het wordt op de pagina niet uit de gebeurtenissen van de abonnementen-app berekend.",
   },
+  // Customers → Payments (addition 0009zy): read by its page alone (paymentsCopy), beside Customers → Subscriptions'
+  // words for what the two pages share
+  payments: {
+    title: "Betalingen",
+    intro: "De betaalstand van het abonnementenbestand: welke abonnementen betaald zijn, in herkansing, teruggeboekt, wachten op betaling of mislukt, wat er risico loopt, en het mislukt-percentage per maand. Flash toont de financiële status van orders en de verlengingen per markt en dag.",
+    openFlash: "Open het Betalingen-overzicht in Flash",
+    tile_atRisk: "Bedrag met betaalrisico",
+    atRiskLine: "{n} abonnementen",
+    atRiskOne: "1 abonnement",
+    noAtRisk: "Niets met risico",
+    stateShare: "{share} van {total}",
+    overdueLine: "{n} te laat",
+    openState: "Toon in de lijst",
+    piNote: "Het mislukt-percentage per maand is per winkel: de filters op propositie en cyclusinterval beperken het niet. De tegels, de tabel per betaalmiddel en de lijst volgen elk filter.",
+    ratesTitle: "Mislukt-percentage per maand",
+    ratesChartLabel: "Mislukt-percentage per markt en maand",
+    crossTitle: "Betaalstand per betaalmiddel",
+    stateCol: "Betaalstand",
+    totalCol: "Totaal",
+    flowsTitle: "Verlengingen, terugboekingen en terugbetalingen per maand",
+    flowsFedBy: "Gevoed door: per winkel en maand de verlengingen die bij de eerste poging betaald zijn, hersteld en niet hersteld, de terugboekingen en de terugbetalingen, zodra de abonnementsfeiten worden ververst met wat er veranderde.",
+    listTitle: "Abonnementen per betaalstand",
+    state_at_risk: "Bedrag met betaalrisico",
+    state_all: "Alle vijf betaalstanden",
+    col_since: "Sinds",
+    col_overdue: "Te laat",
+    col_return_code: "Retourcode",
+    col_instrument: "Betaalmiddel",
+    col_amount_at_risk: "Bedrag met betaalrisico",
+    yes: "Ja",
+    no: "Nee",
+    noRows: "Geen abonnement met deze betaalstand past bij deze filters",
+    h_state: "De abonnementen met nu de betaalstand {state}, van alle abonnementen in een van de vijf betaalstanden (Betaald, In herkansing, Teruggeboekt, Wacht op betaling, Mislukt); Gepauzeerd en Opgezegd staan niet op deze pagina. Uit de take van de abonnementsfeiten, per Ververst om.",
+    h_awaiting: "Een verlenging per factuur die nog niet betaald is; te laat zodra de abonnementen-app dat meldt. Alleen winkels waarvan de abonnementen-app factuurgebeurtenissen stuurt hebben deze stand.",
+    h_atRisk: "Het bedrag per cyclus van de abonnementen In herkansing, Mislukt, Teruggeboekt of te laat met Wacht op betaling, per valuta en nooit over valuta's heen opgeteld; de eurolijn gebruikt de indicatieve koersen van de tenant en verschijnt alleen als elke valuta er een heeft. Geen teruggeboekt bedrag en geen betaling in het financiële systeem.",
+    h_failedRate: "De abonnementen die in de laatste volledige maand naar mislukt gingen, gedeeld door het Totaal abonnementen aan het eind van de maand ervoor, over de winkels waarvan de percentages begonnen zijn; hetzelfde cijfer als op Abonnementen.",
+    h_rates: "Mislukt-percentage per markt en volledige maand: de abonnementen die in de maand naar mislukt gingen, gedeeld door het Totaal abonnementen aan het eind van de maand ervoor, geteld vanaf de startmaand van elke winkel.",
+    h_cross: "De abonnementen in elke betaalstand per type betaalmiddel in de abonnementen-app; Onbekend waar de abonnementen-app er geen gaf.",
+    h_list: "Eén rij per abonnement in de gekozen betaalstand: het id en nummer in de abonnementen-app, codes, sinds wanneer het zijn betaalstand heeft, de retourcode van de terugboeking, het bedrag met betaalrisico in zijn valuta, en een link naar het contact. Nooit een naam of een e-mailadres.",
+  },
   fleet: {
     intro: "De apparaten in het veld op een kaart per postcodegebied, hun bewakingsstatus en de apparaten die aandacht nodig hebben.",
     previewBadge: "Voorbeeld",
@@ -9614,6 +9736,7 @@ function shared(all: AllCopy): Copy {
   const rest: Partial<AllCopy> = { ...all };
   delete rest.active;
   delete rest.subscriptions;
+  delete rest.payments;
   return rest as Copy;
 }
 
@@ -9639,6 +9762,7 @@ export function pickHints<K extends keyof Copy["hints"]>(from: Copy, ...keys: K[
 }
 export const activeCopy: Record<Locale, ActiveCopy> = { en: en.active, nl: nl.active };
 export const subscriptionsCopy: Record<Locale, SubscriptionsCopy> = { en: en.subscriptions, nl: nl.subscriptions };
+export const paymentsCopy: Record<Locale, PaymentsCopy> = { en: en.payments, nl: nl.payments };
 export function t(locale: Locale): Copy {
   return copy[locale];
 }

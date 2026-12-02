@@ -10,6 +10,10 @@
  * POST /api/v1/team/days/{userId}/{date}/corrections, with one reason for the whole edit; the
  * database validates again and the caller is the approver (V1). Nothing here knows a status key.
  *
+ * Own day (addition 0010e): a holder of workday.correct_own may pick themselves in Add day and correct and remove their
+ * own day; everyone else picks only other people. The history marks a correction whose approver is the day's person
+ * with a neutral Self-corrected chip.
+ *
  * Remove day (addition 0009g): in the Correct dialog of someone else's day, a destructive secondary action under
  * the rows opens a confirmation with a required reason (it starts from the editor's Reason field) and POSTs /api/v1/team/days/{userId}/{date}/remove; every
  * effective event of the day is voided in one correction, and the day leaves Team hours. Disabled on an open day.
@@ -30,6 +34,7 @@ import {
 import { fmtDate } from "@/lib/time";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Badge, Button, Notice } from "./primitives";
+import { clientFetch } from "@/lib/client-fetch";
 
 export type EditorTarget =
   | { mode: "correct"; userId: string; displayName: string; date: DateKey; timeZone: string }
@@ -59,6 +64,7 @@ export function DayEditor({
   target,
   people,
   meId,
+  mayCorrectOwn,
   today,
   statuses,
   copy,
@@ -69,6 +75,8 @@ export function DayEditor({
   target: EditorTarget;
   people: TeamPerson[];
   meId: string;
+  /** The viewer holds workday.correct_own (addition 0010e): their own day may be corrected and removed too */
+  mayCorrectOwn: boolean;
   /** Latest date Add day offers, in the viewer's zone; the database checks the person's zone */
   today: DateKey;
   statuses: WorkStatus[];
@@ -106,7 +114,7 @@ export function DayEditor({
   const defaultStatus = statuses.find((s) => s.isDefault) ?? statuses[0];
   /** The statuses that can be chosen now; a row may still show one that is no longer in use */
   const activeKeys = useMemo(() => new Set(statuses.map((s) => s.key)), [statuses]);
-  const choosable = people.filter((p) => p.userId !== meId);
+  const choosable = mayCorrectOwn ? people : people.filter((p) => p.userId !== meId);
 
   useEffect(() => {
     const d = ref.current;
@@ -115,7 +123,7 @@ export function DayEditor({
 
   /** Reads the day; every state change happens in the answer's callbacks */
   function fetchDay(w: Who, d: DateKey) {
-    fetch(`/api/v1/team/days/${w.userId}/${d}`, { cache: "no-store" })
+    clientFetch(`/api/v1/team/days/${w.userId}/${d}`, { cache: "no-store" })
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         const detail = ((await res.json()) as { data: TeamDayDetail }).data;
@@ -159,7 +167,7 @@ export function DayEditor({
   const dirty = reason.trim() !== "" || JSON.stringify(rows) !== JSON.stringify(initial);
   const canSave = step === "edit" && !!checked && checked.changes.length > 0 && reasonOk && !pending && !removing;
   const removeState = who
-    ? removeDayState({ mode: target.mode, personId: who.userId, meId, rows: original.length, open: dayOpen })
+    ? removeDayState({ mode: target.mode, personId: who.userId, meId, rows: original.length, open: dayOpen, mayCorrectOwn })
     : "hidden";
   const removeReasonOk = removeReason.trim().length >= 3 && removeReason.trim().length <= 500;
 
@@ -191,7 +199,7 @@ export function DayEditor({
     if (!canSave || !who || !checked) return;
     setSaveError(null);
     startTransition(async () => {
-      const res = await fetch(`/api/v1/team/days/${who.userId}/${date}/corrections`, {
+      const res = await clientFetch(`/api/v1/team/days/${who.userId}/${date}/corrections`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-cma-request": "1" },
         body: JSON.stringify({ reason: reason.trim(), changes: checked.changes }),
@@ -210,7 +218,7 @@ export function DayEditor({
     if (!who || removeState !== "enabled" || !removeReasonOk || pending) return;
     setRemoveError(null);
     startTransition(async () => {
-      const res = await fetch(`/api/v1/team/days/${who.userId}/${date}/remove`, {
+      const res = await clientFetch(`/api/v1/team/days/${who.userId}/${date}/remove`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-cma-request": "1" },
         body: JSON.stringify({ reason: removeReason.trim() }),
@@ -510,6 +518,12 @@ export function DayEditor({
                       : e.source === "import" ? `${t.byImport} ${e.importBatchKey ?? ""}`
                       : e.source === "system" ? t.bySystem : t.byPerson}
                     {!e.isEffective && e.kind !== "void" ? ` · ${t.replaced}` : null}
+                    {e.isSelfCorrection ? (
+                      <>
+                        {" "}
+                        <Badge tone="neutral" title={t.selfCorrectedHint}>{t.selfCorrected}</Badge>
+                      </>
+                    ) : null}
                   </li>
                 ))}
               </ul>

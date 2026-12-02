@@ -24,6 +24,7 @@
  * nor as working; the market's default reads "Each person's default" (E10: the database writes the person's Default
  * market into the block), and the bar dialog shows the person's market itself.
  */
+import { clientFetch } from "@/lib/client-fetch";
 import { useMemo, useRef, useState, useTransition, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { Copy, Locale } from "@/lib/copy";
@@ -48,7 +49,7 @@ type Pending = { userId: string; prev: Block[]; next: Block[]; others: number };
 const typedProblem = (p: RowProblem | null): boolean => p === "unknown" || p === "retired" || p === "market" || p === "pauseMarket" || p === "format";
 
 async function send(path: string, body: unknown): Promise<Response> {
-  return fetch(path, { method: "PUT", headers: { "content-type": "application/json", "x-cma-request": "1" }, body: JSON.stringify(body) });
+  return clientFetch(path, { method: "PUT", headers: { "content-type": "application/json", "x-cma-request": "1" }, body: JSON.stringify(body) });
 }
 
 export function RosterDay({

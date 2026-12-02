@@ -7,7 +7,11 @@
 -- additions continue as 0010a, 0010b, … (the lettering of 6 Nov 2026, one level up). #331 holds 0009zw with 246/247 and
 -- #334 0009zy with 250/251; this needs nothing of either and they need nothing of this, so the guard asks for 0009zz only
 -- (two PRs on one number are renumbered in merge order, Decision log, 25 Nov 2026). Rerunnable, forward-only, in one
--- transaction with a lock timeout.
+-- transaction with a lock timeout. Since written, main recorded 0009zw, 0009zy and 0010b to 0010f (246 to 265), which
+-- kept 254/255 for this; dev and prod hold them, so this runs after 0010f there. None re-creates a function this does:
+-- 262 (0010e) re-creates correct_workday, correct_time_event, remove_workday and seed_default_roles (whose lists leave
+-- workday.roster_switch out, as this wants), 256 asks every definer function for pg_temp last (roster_switch_all has it),
+-- 260 leaves TEMPORARY to cma_owner and cma_app (the job's login holds cma_app and makes no temporary table).
 -- Run as your own IAM login: dev first, then 255_verify_roster_drives_the_day.sql there (normal, then provoked), then the
 -- verifies that read what this changes (below), then 02_seed_pulse4all.sql again (the settings and the two absence
 -- types), then 131_time_all.sql parts a and b (the rows 'my day' and 'my hours week' in a, 'roster switch' in b); then
@@ -138,6 +142,12 @@
 --                                        permissions (create_tenant calls ensure_scheduler_user); their tenants have no
 --                                        assignment types, so E5 refuses nothing there and a status alone keeps 0009zo's
 --                                        market rule; 127's and 163's patterns of open_workday's definition hold
+--   263_verify_correct_own_day.sql, 257_verify_definer_search_path.sql, 261_verify_temp_and_readonly_logins.sql,
+--   77_verify_audit_hardening.sql (dev only)
+--                                        unchanged, since main's 0010b, 0010d and 0010e: 263 opens and corrects days
+--                                        (open_workday, the trigger on time_event; its tenant has no assignment types),
+--                                        257 and 77 (A5) read every definer function's search path (roster_switch_all),
+--                                        261 the grants this script's functions take
 -- The planner's other reads take absence blocks without a change: save_standard_week, roster_slot_coverage,
 -- roster_planned_hours and roster_copy_week_report join the assignment type, so an absence block is never saved into the
 -- Standard week, copied, or counted as planned or working (E9).

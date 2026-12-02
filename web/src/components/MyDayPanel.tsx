@@ -35,6 +35,7 @@ import {
   blockItem, chipLabel, itemLabel, itemTone, laneAxis, laneBox, lanePct, laneTicks, stretchItem, switchLabel, type LaneItem,
 } from "@/lib/my-day";
 import { fmtTime } from "@/lib/time";
+import { clientFetch } from "@/lib/client-fetch";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Badge, Button, Card, Keycap, Notice } from "./primitives";
 
@@ -130,7 +131,7 @@ export function MyDayPanel({ workday, plan, timeZone, locale, copy, againUntil =
 
   // ---- writes -----------------------------------------------------------------------------------------------------
   async function post(body: Record<string, unknown>): Promise<Workday | null> {
-    const res = await fetch("/api/v1/me/status", {
+    const res = await clientFetch("/api/v1/me/status", {
       method: "POST", headers: { "content-type": "application/json", "x-cma-request": "1" }, body: JSON.stringify(body),
     }).catch(() => null);
     const answer = res?.ok ? ((await res.json().catch(() => null)) as { data?: Workday | null } | null)?.data ?? null : null;
@@ -166,7 +167,7 @@ export function MyDayPanel({ workday, plan, timeZone, locale, copy, againUntil =
     startTransition(async () => {
       if (day) showDay(dayEnded(day, Date.now()));
       setConfirming(false);
-      const res = await fetch("/api/v1/me/day/end", { method: "POST", headers: { "x-cma-request": "1" } }).catch(() => null);
+      const res = await clientFetch("/api/v1/me/day/end", { method: "POST", headers: { "x-cma-request": "1" } }).catch(() => null);
       const answer = res?.ok ? ((await res.json().catch(() => null)) as { data?: Workday | null } | null)?.data ?? null : null;
       if (answer) setServed({ from: workday, day: answer });
       else if (res?.status !== 409) setFailed(t.statusFailed);
@@ -196,7 +197,7 @@ export function MyDayPanel({ workday, plan, timeZone, locale, copy, againUntil =
         showCurrent({ code: b.code, name: b.name, kind: b.kind === "pause" ? "pause" : "work", statusKey: "", statusName: b.name, workArea: b.workArea,
           hoursMarket: b.kind === "work" ? b.hoursMarket : null, since: at, source: "user" });
       }
-      const res = await fetch("/api/v1/me/day/start", { method: "POST", headers: { "x-cma-request": "1" } }).catch(() => null);
+      const res = await clientFetch("/api/v1/me/day/start", { method: "POST", headers: { "x-cma-request": "1" } }).catch(() => null);
       if (!res?.ok) {
         const body = res ? ((await res.json().catch(() => null)) as { error?: { message?: string } } | null) : null;
         const at = workdayStartsAt(body?.error?.message);

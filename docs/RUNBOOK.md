@@ -413,7 +413,7 @@ It refuses a database without the dev seed (exit 2). Without `CMA_DB_*` the job 
 (`gcloud scheduler jobs pause|resume cma-refresh-follow-up-minutely --project=p4a-cma-dev --location=europe-west4`),
 so a scheduled refresh does not take the lock the verifier's second session holds (section 7a, step 3).
 
-The other verifiers (`copy`, `corrections`, `csv`, `dashboard`, `live`, `team`, `roster`, `configuration`, `messages`, `import`, `datamap`, `reports`, `period`, `signed-out`, `invitations`, `preview`, `follow-up`, `health`, `boundaries`, `jobs`, `shell`, `theme`, `layout`, `hints`, `optimistic`, `iap-token`) run locally, `theme`, `layout`, `hints` and `optimistic` against a local mock server on port 8080 and `iap-token` against a local server in iap mode that reads the script's test key set; see the header
+The other verifiers (`copy`, `corrections`, `csv`, `dashboard`, `live`, `team`, `roster`, `configuration`, `messages`, `import`, `datamap`, `reports`, `period`, `signed-out`, `invitations`, `preview`, `follow-up`, `health`, `boundaries`, `jobs`, `shell`, `theme`, `layout`, `hints`, `optimistic`, `iap-token`) run locally, `theme`, `layout`, `hints` and `optimistic` against a local mock server on port 8080 (`theme` and `layout` also run against dev's api data in `tools/runners/n07e-dev.sh`, where a check whose data the page does not hold and says why is left out as a printed `note`) and `iap-token` against a local server in iap mode that reads the script's test key set; see the header
 of each script in `web/verify/` for its start command. Since B9a.1 `layout` clocks agent-two in, so it runs inside the mock's
 workday window (07:00-22:00), as `verify:api` and `verify:scheduler` do. `layout` writes its screenshots to a new
 temporary folder outside the repository and prints it; for evidence, `OUT_DIR=../records/<increment>-<env>-<date>` names
@@ -682,8 +682,18 @@ gcloud run revisions list --service=cma-web --project=p4a-cma-prod --region=euro
 gcloud run services update-traffic cma-web --project=p4a-cma-prod --region=europe-west4 --to-revisions=<previous revision>=100
 ```
 
-Then fix forward with a new commit. The next build sends traffic to the new revision again
-(`gcloud run services update-traffic … --to-latest` does that by hand).
+A rollback with `--to-revisions` pins the traffic to that revision: every later deploy, the next build's included,
+creates its revision with 0 % of the traffic, so prod keeps serving the pinned one until the traffic is sent back to the
+latest revision. Restoring means `--to-latest`, never a revision name:
+
+**Terminal**
+```bash
+timeout 120 gcloud run services update-traffic cma-web --project=p4a-cma-prod --region=europe-west4 --to-latest
+```
+
+Then check with a read, never the exit code: `gcloud run services describe cma-web --project=p4a-cma-prod
+--region=europe-west4 --format="value(status.traffic)"` shows `latestRevision` true at 100 on the newest revision.
+Fix forward with a new commit, and after its build check the same read: a deploy onto pinned traffic leaves it pinned.
 
 Back to mock data in prod (screens keep working, nothing is saved): set `_DATA_MODE` to `mock` with
 section 9 and run the trigger. Data already in Postgres stays where it is.

@@ -275,6 +275,9 @@ expect("hours market: a new row books under its market; a clock-out carries none
 const offer = (p) => removeDayState({ mode: "correct", personId: "p1", meId: "me", rows: 3, open: false, ...p });
 expect("Remove day: offered on someone else's ended day", offer({}), "enabled", "hidden");
 expect("Remove day: never on the viewer's own day", offer({ personId: "me" }), "hidden", "enabled");
+expect("Remove day: on the own day for a holder of workday.correct_own (addition 0010e)",
+  [offer({ personId: "me", mayCorrectOwn: true }), offer({ personId: "me", mayCorrectOwn: true, open: true }), offer({ mayCorrectOwn: true })],
+  ["enabled", "disabled", "enabled"], ["hidden", "hidden", "enabled"]);
 expect("Remove day: not in Add day, not on a day without rows",
   [offer({ mode: "add" }), offer({ rows: 0 })], ["hidden", "hidden"], ["enabled", "enabled"]);
 expect("Remove day: disabled while the day is open", offer({ open: true }), "disabled", "enabled");

@@ -17,7 +17,7 @@ import type {
   AlertRule, LinkedAccount, MarketConfig, MarketHoliday, OfficeHours, SourceCallOutcome, SourceConnection, SourceDetail, SourceRead, SourceForm, SourceKind,
   SourceLine, SourcePipeline, SourceStore, SourceTag,
   InboundFigures, InboundGroup, InboundNow, OutboundNow, InboundService, MissedReason, SourceMissedReason,
-  CallsFilter, CallsGroup, CallsOverview, CallsPerAgent, CallsPerAgentTags, CallsTagUse, HoursRange,
+  CallsFilter, CallsGroup, CallsOverview, CallsPerAgent, CallsPerAgentTags, CallsPerTag, CallsTagUse, HoursRange,
   FormCategory, FormsAnswers, FormsFilter, FormsGroup, FormsReport, SourceFormField,
   Invitation, InvitationAcceptResult, InvitationLink, InvitationPreview,
   FollowUpCallbacks, FollowUpOwner, FollowUpPage, FollowUpRowsAt, FollowUpSummaryAt, MyFollowUp, MyFollowUpCounts, OpenLead, OpenTask, OpenTicket, SourceTaskStatus, SourceTaskType,
@@ -55,7 +55,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { INVITE_TOKEN_RE } from "@/lib/invitations";
 import { recordUrlPreview, settingsProblem } from "@/lib/sources";
 import {
-  applyConnections, callRecords, callRules, callsFigures, callsPerPerson, callsPerPersonTags, callsTagUse, CALLS_GROUPS, groupCalls, groupInbound, groupSpeedToLead, speedFigures,
+  applyConnections, callRecords, callRules, callsFigures, callsPerPerson, callsPerPersonTags, callsPerTag, callsTagUse, CALLS_GROUPS, groupCalls, groupInbound, groupSpeedToLead, speedFigures,
   SPEED_DEALS_PAGE, speedDealsPage, speedPeriodFigures, speedTrendGroup,
   historyStartOf, inboundCalls, inboundFigures, missedReasonOf, parseCallsFilter, PER_AGENT_PERMISSION, previousCalls, previousPeriod, rangeProblem,
   FORMS_GROUPS, formsAnswersOf, formsFigures, formsHistoryStart, parseAnswerFilter, parseFormsFilter, previousForms, type FormSubmissionRecord,
@@ -80,6 +80,7 @@ import { FLASH_CARD_ORDER, FLASH_OVERVIEWS } from "@/lib/flash";
 import { mockActive, mockActiveNow, mockActiveRows } from "./mock-active";
 import { mockFleetAreas, mockFleetPage, mockFleetRows } from "./mock-fleet";
 import { mockSubscriptionRows, mockSubscriptionsChurnCard, mockSubscriptionsPage } from "./mock-subscriptions";
+import { mockPaymentRows, mockPaymentsPage } from "./mock-payments";
 
 // ---- Intake reports fixture (B11, 12 October 2026) -------------------------------------------
 // Fictional, shaped like the rows of migration 0007d: invented deal ids, fictional record links,
@@ -2043,7 +2044,7 @@ function localMs(date: DateKey, time: string, timeZone: string): number {
 
 function mockEvent(
   kind: TimeEvent["kind"], at: Instant, statusKey: string | null, source: TimeEvent["source"],
-  extra: Partial<Pick<TimeEvent, "supersedes" | "reason" | "approvedByName" | "importBatchKey" | "hoursMarket">> = {},
+  extra: Partial<Pick<TimeEvent, "supersedes" | "reason" | "approvedByName" | "isSelfCorrection" | "importBatchKey" | "hoursMarket">> = {},
 ): MockEvent {
   return {
     id: crypto.randomUUID(),
@@ -2056,6 +2057,7 @@ function mockEvent(
     supersedes: extra.supersedes ?? null,
     reason: extra.reason ?? null,
     approvedByName: extra.approvedByName ?? null,
+    isSelfCorrection: extra.isSelfCorrection ?? false,
     importBatchKey: extra.importBatchKey ?? null,
     isEffective: true,
     // Only a start or status carries a market (addition 0009zo)
@@ -2183,6 +2185,7 @@ function teamDay(p: TeamPerson, date: DateKey, events: MockEvent[]): TeamDay {
     // A day the system closed stays on the review list until a correction replaces its end (0005a)
     needsCorrection: isCapped || live.some((e) => e.kind === "end" && e.source === "system"),
     hasCorrection: events.some((e) => e.source === "correction"),
+    selfCorrected: events.some((e) => e.source === "correction" && e.isSelfCorrection),
     sessions: live.filter((e) => e.kind === "start").length,
   };
 }
@@ -2357,7 +2360,7 @@ const MOCK_ROLES: Omit<RoleInfo, "assignable">[] = [
   { key: "analytics", name: "Analytics", isSystem: true, isManaging: false, permissions: ["reports.view", "performance.team", "monitoring.live", "quality.manage"] },
   { key: "supervisor", name: "Supervisor", isSystem: true, isManaging: false, permissions: ["workday.own", "roster.view", "workday.team", "performance.team", "monitoring.live", "messages.send", "roster.planned"] },
   { key: "manager", name: "Call center manager", isSystem: true, isManaging: true, permissions: ["workday.own", "workday.team", "roster.manage", "skills.manage", "users.manage_agents", "workday.export", "quality.manage", "roster.planned"] },
-  { key: "admin", name: "Administrator", isSystem: true, isManaging: true, permissions: ["workday.own", "workday.team", "roster.manage", "skills.manage", "users.manage_agents", "users.manage_all", "tenant.configure", "workday.export", "messages.withdraw", "quality.manage"] },
+  { key: "admin", name: "Administrator", isSystem: true, isManaging: true, permissions: ["workday.own", "workday.team", "roster.manage", "skills.manage", "users.manage_agents", "users.manage_all", "tenant.configure", "workday.export", "messages.withdraw", "quality.manage", "workday.correct_own"] },
 ];
 
 function mockSkill(key: string, level: number | null): DirectoryPerson["skills"][number] {
@@ -2477,7 +2480,7 @@ function mockAssignmentTypes(): AssignmentType[] {
 const MOCK_PERMISSIONS = [
   "workday.own", "workday.team", "workday.export", "roster.view", "roster.manage", "skills.manage", "leads.accept", "leads.manage",
   "performance.own", "performance.team", "monitoring.live", "messages.send", "quality.manage", "reports.view",
-  "users.manage_agents", "users.manage_all", "tenant.configure", "messages.withdraw", "roster.planned",
+  "users.manage_agents", "users.manage_all", "tenant.configure", "messages.withdraw", "roster.planned", "workday.correct_own",
 ].map((key) => ({ key, description: key }));
 
 /** Same answer as the database for a caller without tenant.configure (migration 0005a) */
@@ -3503,7 +3506,8 @@ export const mockData: CmaData = {
       };
     }
     // The admin (0004): everything the manager has plus configuration and user management for everyone; since addition
-    // 0008z also withdrawing any message (messages.withdraw, the default ladder's admin)
+    // 0008z also withdrawing any message (messages.withdraw, the default ladder's admin); since addition 0010e correcting
+    // and removing the own day (workday.correct_own, the default ladder's admin only)
     if (identity.provider === MOCK_IDENTITY.provider && identity.subject === "admin") {
       return {
         ...MOCK_PRINCIPAL,
@@ -3513,7 +3517,7 @@ export const mockData: CmaData = {
         roleKey: "admin",
         permissions: ["workday.own", "workday.team", "workday.export", "performance.team", "monitoring.live", "reports.view",
                       "users.manage_agents", "users.manage_all", "tenant.configure", "skills.manage", "roster.manage", "roster.view", "messages.send",
-                      "messages.withdraw", "quality.manage"],
+                      "messages.withdraw", "quality.manage", "workday.correct_own"],
       };
     }
     // An analytics user as in the default ladder: reports and the Dashboard, no clock, no corrections
@@ -3861,7 +3865,8 @@ export const mockData: CmaData = {
   async correctWorkday(me, userId, date, correction) {
     assertTeam(me);
     seedTeam();
-    if (userId === me.userId) throw new CmaDbError("CMA06", "nobody corrects their own day");
+    // The four-eyes rule, unless the caller holds workday.correct_own (addition 0010e), as cma.correct_workday
+    if (userId === me.userId && !me.permissions.includes("workday.correct_own")) throw new CmaDbError("CMA06", "nobody corrects their own day");
     const person = TEAM.find((p) => p.userId === userId);
     if (!person) throw new CmaDbError("CMA02", "no such person");
     const reason = correction.reason.trim();
@@ -3904,7 +3909,7 @@ export const mockData: CmaData = {
           // an added row keeps the market in force at its time, as a status change does (D3)
           : resolve(effective(events).filter((e) => (e.kind === "start" || e.kind === "status") && Date.parse(e.at) <= ms).at(-1)?.hoursMarket ?? null);
       events.push(mockEvent(c.kind, new Date(ms).toISOString(), status?.key ?? null, "correction", {
-        supersedes: c.supersedes ?? null, reason, approvedByName: me.displayName, hoursMarket: market,
+        supersedes: c.supersedes ?? null, reason, approvedByName: me.displayName, isSelfCorrection: userId === me.userId, hoursMarket: market,
       }));
     });
 
@@ -3923,7 +3928,7 @@ export const mockData: CmaData = {
     const days = person ? teamStore.get(userId) : undefined;
     const events = [...(days?.get(date) ?? [])];
     if (!days || events.length === 0) throw new CmaDbError("CMA02", "no such day");
-    if (userId === me.userId) throw new CmaDbError("CMA06", "nobody corrects their own day");
+    if (userId === me.userId && !me.permissions.includes("workday.correct_own")) throw new CmaDbError("CMA06", "nobody corrects their own day");
     const text = reason.trim();
     if (text.length < 3 || text.length > 500) throw new CmaDbError("CMA04", "a correction needs a reason of 3 to 500 characters");
     const live = effective(events);
@@ -3932,7 +3937,7 @@ export const mockData: CmaData = {
     // One instant for every void: one correction, one reason, one approver
     const at = new Date().toISOString();
     for (const e of live) {
-      events.push({ ...mockEvent("void", at, null, "correction", { supersedes: e.id, reason: text, approvedByName: me.displayName }), recordedAt: at });
+      events.push({ ...mockEvent("void", at, null, "correction", { supersedes: e.id, reason: text, approvedByName: me.displayName, isSelfCorrection: userId === me.userId }), recordedAt: at });
     }
     days.set(date, events);
     return readTeamDay(me, userId, date);
@@ -5464,6 +5469,14 @@ export const mockData: CmaData = {
     return { ...range, group, filter, telephony, rows: callsTagUse(mockCallRecords(me, range, filter), range.from, range.to, group, mockCallTags(me)) };
   },
 
+  async getCallsPerTag(me, range, filter, opts): Promise<CallsPerTag> {
+    assertCalls(me, range, filter, null, ["reports.view", "performance.team"]);
+    const connected = connectionsOf(me).telephony;
+    const { rows, untagged, totals } = callsPerTag(mockCallRecords(me, range, filter), range.from, range.to, mockCallTags(me));
+    return { ...range, filter, telephony: (opts?.withConnections ?? true) ? connected : null, rows: connected ? rows : [], untagged,
+      totals: (opts?.withTotals ?? true) ? totals : null };
+  },
+
   async getCallsPerAgent(me, range, filter): Promise<CallsPerAgent> {
     assertCalls(me, range, filter, null, [PER_AGENT_PERMISSION]);
     const telephony = connectionsOf(me).telephony;
@@ -6038,6 +6051,20 @@ export const mockData: CmaData = {
   },
 
   async recordSubscriptionFile() {
+    // nothing is kept in the mock: the audit log is the database's
+  },
+
+  async getPaymentsPage(me, query) {
+    await new Promise((r) => setTimeout(r, 60));
+    return mockPaymentsPage(me, query);
+  },
+
+  async getPaymentRows(me, query) {
+    await new Promise((r) => setTimeout(r, 40));
+    return mockPaymentRows(me, query);
+  },
+
+  async recordPaymentFile() {
     // nothing is kept in the mock: the audit log is the database's
   },
 
