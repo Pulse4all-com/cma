@@ -16,11 +16,14 @@
 # (health "data": "api"), and its Newco has no telephony connection (verify:api's dev runs recorded from 14 October to
 # 13 November 2026 note it), so the Live board has no outbound panel and Calls per agent says "No telephony connected".
 # On api data theme leaves out a check whose data the page does not hold (a row to open, a table, a header hint) when
-# the page says why (the no-access or not-found page, a not-connected or empty state), each as a "note  left out on api
-# data: ..." line counted in its PASS line, and any other absence is a problem; layout checks a board without telephony
-# as its not-connected state, with a note, and a part that stops is a problem of that part, the run going on to its
-# end. Read the notes. The run of 1 December 2026 on 3760015 failed on the missing telephony before this change
-# (records/n07e-dev-2026-12-01/README.md).
+# the page says why (the no-access or not-found page, a not-connected or empty state by its test id, or a paragraph in
+# main that is one of the copy's empty states, "No deals in this period"), each as a "note  left out on api data: ..."
+# line counted in its PASS line, and any other absence is a problem; it opens the mock connections' pages at dev's own
+# connection of each kind (a kind dev lacks is a note). Layout checks a board without telephony as its not-connected
+# state, with a note, and a part that stops is a problem of that part, the run going on to its end. Read the notes. The
+# run of 1 December 2026 on 3760015 failed on the missing telephony (records/n07e-dev-2026-12-01/README.md), the run of
+# 2 December 2026 on theme's 21 empty states and mock connection ids (records/n07e-dev-2026-12-02/README.md). Layout
+# writes to dev (Speed to lead's goals set and emptied as the admin, among others): see that record's pull request.
 source "$(dirname "$0")/lib.sh"
 run_init n07e-dev "n07e-dev-$(date +%F)"
 
