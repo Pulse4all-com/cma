@@ -80,6 +80,14 @@ Environment (set by `deploy.sh`): `CMA_DB_INSTANCE`, `CMA_DB_USER` (`cma-ingest@
 
 ## Deploy (Martin, Cloud Shell)
 
+**The runner** (since 2 December 2026): `tools/runners/ingest-deploy.sh` runs the deploys of this section in order from main, the service and the jobs, dev first, then prod. It reads both environments before any write and compares them with what `deploy.sh` sets (`tools/runners/ingest-state.mjs` parses this script: each variable by name, its value compared and never shown; secret references; ingress, account, scaling and the other service flags; each job; each schedule) and stops when anything but the image and `INGEST_VERSION` would change, or when the traffic is pinned to a revision. `--tenant` and `--secret` are the secrets on which `cma-ingest` holds the accessor in that environment (names only), so the deploy grants nothing new and creates no pepper; prod's service always gets `--front ingest.pulse4all.app`. Each deploy is then decided by reads (the image, the latest revision ready with 100 % of the traffic, health's version, every job's image, the schedules as before; in prod also the `run.app` address answering 404). `--dry-run` prints every `deploy.sh` call and writes nothing; run it first. The commands below stay the reference for a single step.
+
+**Terminal** (in `~/cma`; the dry run first, about 3 minutes, then the run, about 20)
+```bash
+git switch -q main && git pull -q --ff-only && bash tools/runners/ingest-deploy.sh --dry-run
+```
+Expected: `RESULT ingest-deploy-dry: OK` with four `call:` lines; the run itself without `--dry-run` ends `RESULT ingest-deploy: OK`.
+
 The image is built once, in `p4a-cma-prod`, never in dev (README Architecture, Build and deploy; Decision log, 5 October 2026): `gcloud builds submit` in europe-west4 as `cma-build@p4a-cma-prod.iam.gserviceaccount.com`, source staged in `gs://p4a-cma-prod-build-src` (the default staging bucket is in the US and the EU-only policy refuses it, HTTP 412 on `constraints/gcp.resourceLocations`), pushed to `europe-west4-docker.pkg.dev/p4a-cma-prod/cma/ingest:<short sha>`, the sha of the last commit that touched `ingest/` (`git log -1 --format=%h -- ingest/`), not HEAD, so a merge of docs or README only reuses the image dev tested (the script prints both shas when they differ). When that tag exists the build is skipped, so prod after dev runs exactly the bytes dev tested. Dev and prod both deploy that image by tag; dev has no repository and no build of its own and pulls through its Cloud Run service agent, which has Artifact Registry reader on the prod repository `cma`. Before a dev deploy the script checks that grant; when it is missing it stops and prints the command that adds it:
 
 **Terminal** (only when the script printed it; the project number is dev's)
