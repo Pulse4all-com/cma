@@ -120,8 +120,9 @@ Write what you saw (shas, times, counts) in `records/` only when it is a release
 
 Traffic to the previous revision in seconds, no build: the two commands of RUNBOOK 10 (`revisions list`, then
 `update-traffic … --to-revisions=<previous revision>=100`). Expected: `Traffic: 100% <previous revision>`;
-then steps 3 and 4 of section 2 show the older sha. Then fix forward with a new commit; the next successful
-build sends traffic to the new revision again. A revision carries the environment of its build (the trigger's
+then steps 3 and 4 of section 2 show the older sha. The traffic is now pinned to that revision: every later
+deploy gets 0 % until `update-traffic … --to-latest` (RUNBOOK 10), so after the fix forward restore with
+`--to-latest`, never a revision name. A revision carries the environment of its build (the trigger's
 substitutions), so rolling back also rolls back `_LOGOUT_TARGET`, `_DATA_MODE` and the pool size to what that
 revision had. Back to mock data as a last resort: RUNBOOK 10, last paragraph.
 
@@ -142,6 +143,8 @@ gcloud run services update-traffic cma-ingest --project=p4a-cma-prod --region=eu
 ```
 Expected: `Traffic: 100% <previous revision>`; `https://ingest.pulse4all.app/health` shows that revision's sha;
 the `run.app` check of section 2 step 6 still answers `404`.
+The traffic stays pinned to that revision until `update-traffic cma-ingest … --to-latest`, as for `cma-web`
+(RUNBOOK 10).
 
 Cleaner, when the previous good commit is known: deploy that commit again with the script, so every flag the
 script sets (ingress, public URLs, budgets, boost) is set as the script sets it, and the image is pulled by tag
