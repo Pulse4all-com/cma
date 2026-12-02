@@ -100,25 +100,27 @@ read_state () {
 }
 export -f grants_of read_state
 
-# compare <env> <tag>: the three comparisons of the state read under <tag>; each a gating step
+# compare <env> <tag>: the three comparisons of the state read under <tag>, all three run (so one dry run shows every
+# difference), gating together; exit 2 from the helper is a parse or JSON error, said as such in its own output
 compare () {
-  local env=$1 tag=$2 front=""
+  local env=$1 tag=$2 front="" bad=0
   [ "$env" = prod ] && front="$FRONT"
   export CMP_DIR="$RUN_TMP/$env/$tag" CMP_ENV="$env" CMP_FRONT="$front"
-  step "${env}: the service now against what deploy.sh sets (variables by name only)" 60 rc \
-    'node tools/runners/ingest-state.mjs service "$CMP_ENV" "$CMP_DIR/service.json" "$INGEST_SHA" "$CMP_FRONT"' || return 1
-  step "${env}: the jobs now against what deploy.sh sets" 60 rc \
-    'node tools/runners/ingest-state.mjs jobs "$CMP_ENV" "$CMP_DIR/jobs" "$INGEST_SHA"' || return 1
-  step "${env}: the schedules now against what deploy.sh sets" 60 rc \
-    'node tools/runners/ingest-state.mjs schedules "$CMP_ENV" "$CMP_DIR/schedules.json"' || return 1
+  step "${env}: the service now against what deploy.sh sets (variables by name only; seconds)" 60 rc \
+    'node tools/runners/ingest-state.mjs service "$CMP_ENV" "$CMP_DIR/service.json" "$INGEST_SHA" "$CMP_FRONT"' || bad=1
+  step "${env}: the jobs now against what deploy.sh sets (seconds)" 60 rc \
+    'node tools/runners/ingest-state.mjs jobs "$CMP_ENV" "$CMP_DIR/jobs" "$INGEST_SHA"' || bad=1
+  step "${env}: the schedules now against what deploy.sh sets (seconds)" 60 rc \
+    'node tools/runners/ingest-state.mjs schedules "$CMP_ENV" "$CMP_DIR/schedules.json"' || bad=1
+  return $bad
 }
 
 for env in dev prod; do
-  step "${env}: the accessor grants of cma-ingest → --tenant and --secret (names only; one read per secret)" 900 rc \
+  step "${env}: the accessor grants of cma-ingest → --tenant and --secret (names only; one read per secret, about 1 min)" 900 rc \
     "grants_of p4a-cma-${env} | tee \"\$RUN_TMP/${env}.flags\"" || stop_run "cannot read ${env}'s grants: nothing was deployed"
   grep -q '^--tenant ' "$RUN_TMP/${env}.flags" || stop_run "${env}: cma-ingest holds no pepper (ingest-hash-pepper-<slug>): nothing was deployed; look before deploying"
-  step "${env}: read the service, the jobs and the schedules" 900 rc "read_state ${env} before" || stop_run "cannot read ${env}: nothing was deployed"
-  compare "$env" before || stop_run "${env}: the deploy would change more than the image and INGEST_VERSION (the lines marked CHANGE or STOP): nothing was deployed"
+  step "${env}: read the service, the jobs and the schedules (about 30 s)" 900 rc "read_state ${env} before" || stop_run "cannot read ${env}: nothing was deployed"
+  compare "$env" before || stop_run "${env}: the deploy would change more than the image and INGEST_VERSION (the lines marked CHANGE or STOP), or a read could not be compared (exit 2): nothing was deployed"
 done
 
 DEV_FLAGS="$(tr '\n' ' ' < "$RUN_TMP/dev.flags" | sed 's/ $//')"
@@ -156,16 +158,24 @@ health () {
 }
 export -f ready health
 
+# last_exit: the exit code of the latest step, from its summary line (an info step returns 0 whatever its command did)
+last_exit () { grep -oE 'exit [0-9]+' <<<"${RUN_SUMMARY[-1]}" | head -1 | awk '{print $2}'; }
+
 # ---- dev ------------------------------------------------------------------------------------------------------------
 no_run_proxy
 export CALL="$CALL_DEV_SERVICE"
-step "deploy.sh dev, the service (builds the image if it is missing; the reads decide)" 1500 info '$CALL' \
+step "deploy.sh dev, the service (builds the image if it is missing; 2 to 5 min, a build adds 1 to 3; the reads decide)" 1500 info '$CALL' \
   || note "the dev service deploy's exit is not trusted: the reads below decide"
+# deploy.sh builds synchronously: only a deploy ended by the timeout (124) can leave a build running, worth 20 minutes'
+# polling; any other exit gets one minute
+IMAGE_TRIES=4
+[ "$(last_exit)" = 124 ] && IMAGE_TRIES=80
+export IMAGE_TRIES
 step "the image exists (read)" 1500 rc '
-  for i in $(seq 1 80); do
+  for i in $(seq 1 "$IMAGE_TRIES"); do
     d="$(timeout 60 gcloud artifacts docker images describe "$IMAGE" --format="value(image_summary.digest)" 2>/dev/null)"
     [ -n "$d" ] && { echo "$IMAGE $d"; exit 0; }
-    echo "not there yet (${i} of 80): the build may still run"; sleep 15
+    echo "not there yet (${i} of ${IMAGE_TRIES})"; sleep 15
   done; exit 1' || stop_run "no image ${IMAGE}"
 step "dev: the service on the image, its revision ready, 100 % on it (read, polled up to 10 minutes)" 660 rc 'ready dev' \
   || stop_run "dev's cma-ingest is not on ${IMAGE} with its revision ready and serving: prod not touched"
@@ -175,7 +185,7 @@ step "dev: health answers ${INGEST_SHA} (read)" 60 rc \
 
 no_run_proxy
 export CALL="$CALL_DEV_JOBS"
-step "deploy.sh dev --jobs (the reads decide)" 1500 info '$CALL' || note "the dev jobs deploy's exit is not trusted: the reads below decide"
+step "deploy.sh dev --jobs (3 to 6 min; the reads decide)" 1500 info '$CALL' || note "the dev jobs deploy's exit is not trusted: the reads below decide"
 # a job left on the old image: one more --jobs deploy, and the read after it decides (the first read's FAIL stays in
 # the summary, it does not decide the result)
 prev_failed=$RUN_FAILED
@@ -198,7 +208,7 @@ compare prod again || stop_run "prod changed since the first read and the deploy
 
 no_run_proxy
 export CALL="$CALL_PROD_SERVICE"
-step "deploy.sh prod --front ${FRONT}, the service (no build: dev's image; the reads decide)" 1200 info '$CALL' \
+step "deploy.sh prod --front ${FRONT}, the service (no build: dev's image; 2 to 4 min; the reads decide)" 1200 info '$CALL' \
   || note "the prod service deploy's exit is not trusted: the reads below decide"
 step "prod: the service on the image, its revision ready, 100 % on it (read, polled up to 10 minutes)" 660 rc 'ready prod' \
   || stop_run "prod's cma-ingest is not on ${IMAGE} with its revision ready and serving: roll back per OPERATIONS 3.2 if it misbehaves; the jobs not touched"
@@ -209,13 +219,14 @@ step "prod: health through https://${FRONT} answers ${INGEST_SHA} (read)" 60 rc 
   || stop_run "prod's health does not answer ${INGEST_SHA}: the jobs not touched"
 step "prod: the run.app address refuses (404; OPERATIONS 2 step 6)" 60 rc '
   u="$(timeout 60 gcloud run services describe cma-ingest --project=p4a-cma-prod --region="$REGION" --format="value(status.url)")"
+  [ -n "$u" ] || { echo "no run.app address read (the describe failed)"; exit 1; }
   c="$(timeout 30 curl -s -o /dev/null -w "%{http_code}" --max-time 20 "${u}/health")"
   echo "run.app: ${c:-no answer}"; [ "$c" = 404 ]' \
-  || stop_run "prod's run.app address answers: the ingress is open (records/ingest-front-incident-2026-10-16); the jobs not touched"
+  || stop_run "prod's run.app address did not answer 404 (read above: open ingress, or no address read) (records/ingest-front-incident-2026-10-16); the jobs not touched"
 
 no_run_proxy
 export CALL="$CALL_PROD_JOBS"
-step "deploy.sh prod --jobs (the reads decide)" 1500 info '$CALL' || note "the prod jobs deploy's exit is not trusted: the reads below decide"
+step "deploy.sh prod --jobs (3 to 6 min; the reads decide)" 1500 info '$CALL' || note "the prod jobs deploy's exit is not trusted: the reads below decide"
 # a job left on the old image: one more --jobs deploy, and the read after it decides (the first read's FAIL stays in
 # the summary, it does not decide the result)
 prev_failed=$RUN_FAILED

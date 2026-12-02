@@ -372,5 +372,7 @@ function main(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { process.exitCode = main(process.argv.slice(2)); }
-  catch (e) { console.error(e instanceof ParseError ? e.message : e); process.exitCode = 2; }
+  // a parse error says what deploy.sh lacked; any other error says only its kind: a JSON error's message can quote a
+  // piece of the input, which may hold a variable's value
+  catch (e) { console.error(e instanceof ParseError ? e.message : `cannot compare: ${e?.name ?? "error"} (a read is not valid JSON, or a file is missing)`); process.exitCode = 2; }
 }
