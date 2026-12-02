@@ -46,8 +46,8 @@
  * empty state by its test id, or a visible paragraph in main whose whole text is one of src/lib/copy.ts's empty states,
  * such as "No deals in this period"), and the PASS line counts them: never a pass in silence; any other absence, and in
  * mock data every absence, stays a problem (1 December 2026: dev's Newco has no telephony connection, so Calls per agent
- * shows "No telephony connected" and has no row to open; 2 December 2026: eight reports on dev said "No … in this
- * period"). On api data the three mock connections' pages are opened at the tenant's own connection of the same kind
+ * shows "No telephony connected" and has no row to open; 2 December 2026: eight reports on dev lacked their table, rows
+ * or hint, read from their code as their period's empty state, such as "No deals in this period"). On api data the three mock connections' pages are opened at the tenant's own connection of the same kind
  * (crm, telephony, commerce), read from /api/v1/configuration/sources as the admin; a kind the tenant lacks is a note,
  * an unreadable list a problem. What a page paints is checked on either.
  *
@@ -74,15 +74,18 @@ const leftOut = [];
 let dataMode = selfTest ? "mock" : (await fetch(BASE + "/api/health").then((r) => r.json()).catch(() => null))?.data === "api" ? "api" : "mock";
 
 /**
- * The copy keys of a period's empty state, whose text a report shows in place of its table, rows or figures: `empty`,
- * `<part>Empty` and Attempts' two for deals not won or lost (2 December 2026: on dev's api data Forms, Email, Email per
- * agent, First orders, Orders per person, Attempts, Attempts per agent and Intake said "No … in this period" and had
- * no table, row or header hint). A text with a placeholder is left out: it is never shown as it is written
+ * The copy key of a page's empty state, whose text a report shows in place of its table, rows or figures when the period
+ * holds nothing: `empty` only, never a part's own (`formsEmpty`, `noDecided`, ...), which can stand beside a page that
+ * holds data, so it never excuses an absence elsewhere on the page. 2 December 2026: on dev's api data Intake, Forms,
+ * Email, Email per agent, First orders, Orders per person, Attempts and Attempts per agent lacked their table, rows or
+ * header hint, and their code renders their `empty` text then (inferred from the code and the problems' shape; the
+ * next dev run prints the text in each note). A text with a placeholder is left out: it is never shown as written
  */
-const EMPTY_KEY = /^(empty|[a-z]\w*Empty|noDecided|noClosed)$/;
+const EMPTY_KEY = /^empty$/;
 /** Every empty-state text of src/lib/copy.ts, English and Dutch; read on api data only (mock data never needs it) */
 async function readEmptyTexts() {
-  // Node 22.18 and later load a .ts module by stripping its types (layout.mjs passes --experimental-strip-types)
+  // Node 22.18 and later load a .ts module by stripping its types (layout.mjs passes --experimental-strip-types;
+  // n07e-dev.sh checks the version before it starts)
   const { copy } = await import("../src/lib/copy.ts");
   const out = new Set();
   const walk = (o) => {
@@ -145,19 +148,42 @@ function connectionsByKind(list) {
   }
   return out;
 }
+/**
+ * Where a page entry opens: its own path, or on api data a mock connection's page at the tenant's own connection of that
+ * kind, printed as `/configuration/sources/<the tenant's <kind> connection>` (the id is never printed). `skip` is set
+ * when the page is not opened: "note" for a kind the tenant lacks, "problem" for an unreadable Sources list (that
+ * problem is pushed once, before the loop)
+ */
+function connectionTarget(path, subject, connections, mode) {
+  const kind = MOCK_CONNECTIONS[path.replace("/configuration/sources/", "")];
+  if (!kind || mode !== "api") return { path, url: path };
+  const shown = `/configuration/sources/<the tenant's ${kind} connection>`;
+  if (connections === null) return { path: shown, skip: "problem" };
+  if (!connections[kind]) return { path: shown, skip: "note", text: `${shown} as ${subject}: not checked (the tenant's Sources list holds no ${kind} connection)` };
+  return { path: shown, url: `/configuration/sources/${connections[kind]}` };
+}
 
 // --self-test: proves the api-data branches on fixed markup in Chromium, without a server. --provoke runs the
 // "empty state on api data" case as mock data while still expecting a note: expect FAIL, exit 1
 if (selfTest) {
   const cases = [];
   const expect = (name, ok) => cases.push([name, ok]);
-  emptyTexts = await readEmptyTexts();
-  const { copy } = await import("../src/lib/copy.ts");
+  let copy;
+  try {
+    emptyTexts = await readEmptyTexts();
+    ({ copy } = await import("../src/lib/copy.ts"));
+  } catch (e) {
+    console.log(`FAIL src/lib/copy.ts could not be loaded (Node 22.18 or later strips its types; this is ${process.version}): ${e.message}`);
+    console.log("theme self-test: FAIL (the copy)");
+    process.exit(1);
+  }
   const en = copy.en;
-  const the21 = [en.intake.empty, en.forms.empty, en.email.empty, en.emailPerAgent.empty, en.firstOrders.empty, en.ordersPerPerson.empty,
-    en.attempts.empty, en.attempts.noDecided, en.attemptsPerAgent.empty, copy.nl.forms.empty];
-  const missing = the21.filter((x) => !emptyTexts.includes(x));
-  expect(`the copy's empty states hold the ${the21.length} texts dev showed (and Forms' in Dutch)${missing.length ? `; missing ${missing.join(", ")}` : ""}`, missing.length === 0);
+  // the eight reports' page-level empty states that dev's 19 report problems point to (read from their code), and one in Dutch
+  const inferred = [en.intake.empty, en.forms.empty, en.email.empty, en.emailPerAgent.empty, en.firstOrders.empty, en.ordersPerPerson.empty,
+    en.attempts.empty, en.attemptsPerAgent.empty, copy.nl.forms.empty];
+  const missing = inferred.filter((x) => !emptyTexts.includes(x));
+  expect(`the copy's empty states hold the eight reports' ${inferred.length - 1} texts and Forms' in Dutch${missing.length ? `; missing ${missing.join(", ")}` : ""}`, missing.length === 0);
+  expect("a part's own empty state is no page's reason (formsEmpty, noDecided not read)", !emptyTexts.includes(en.attempts.noDecided) && !emptyTexts.includes(en.configSources.formsEmpty));
   expect("no empty-state text carries a placeholder", emptyTexts.every((x) => !x.includes("{")));
   const browser = await chromium.launch();
   const page = await browser.newPage();
@@ -176,6 +202,8 @@ if (selfTest) {
   expect(`api data: the empty state "${en.forms.empty}" is a note naming it`, r.note === `a check (the page shows its empty state "${en.forms.empty}")`);
   r = await run("api", `<main><p>${en.attempts.empty}</p><p>${en.attempts.noDecided}</p></main>`);
   expect("api data: Attempts' empty state is a note", r.note?.includes(`"${en.attempts.empty}"`) === true);
+  r = await run("api", `<main><h1>Attempts per deal</h1><p>${en.attempts.noDecided}</p></main>`);
+  expect("api data: a part's own empty state alone (no deal won or lost) is no reason, a problem", r.problem);
   r = await run("api", `<main><h1>Forms</h1><p>Submissions per day</p></main>`);
   expect("api data: no reason on the page is a problem", r.problem);
   r = await run("api", `<main><p style="display:none">${en.forms.empty}</p></main>`);
@@ -197,6 +225,17 @@ if (selfTest) {
   expect("connections: the active crm connection, the commerce one by its rows, no telephony", byKind.crm === "t-crm" && byKind.commerce === "t-shop" && byKind.telephony === undefined);
   expect("connections: an answer that is not a list reads as unreadable (a problem in the run)", connectionsByKind({ error: {} }) === null && connectionsByKind(undefined) === null);
   expect("connections: every mock id maps to a kind", Object.values(MOCK_CONNECTIONS).join() === "crm,telephony,commerce");
+  const c001 = "/configuration/sources/00000000-0000-7000-8000-00000000c001", c002 = "/configuration/sources/00000000-0000-7000-8000-00000000c002";
+  let t = connectionTarget(c001, "admin", byKind, "mock");
+  expect("connections: mock data opens the mock id as written", t.url === c001 && t.path === c001 && !t.skip);
+  t = connectionTarget(c001, "admin", byKind, "api");
+  expect("connections: api data opens the tenant's crm connection and prints no id", t.url === "/configuration/sources/t-crm" && !t.path.includes("t-crm") && !t.skip);
+  t = connectionTarget(c002, "admin", byKind, "api");
+  expect("connections: api data, a kind the tenant lacks is a note", t.skip === "note" && t.text?.includes("holds no telephony connection") === true && !t.url);
+  t = connectionTarget(c001, "admin", null, "api");
+  expect("connections: api data, an unreadable Sources list is a problem", t.skip === "problem" && !t.url);
+  t = connectionTarget("/reports/forms?range=month", "manager", byKind, "api");
+  expect("connections: any other page opens as written", t.url === "/reports/forms?range=month" && !t.skip);
   for (const [name, ok] of cases) console.log(`${ok ? "OK  " : "FAIL"} ${name}`);
   const failed = cases.filter(([, ok]) => !ok).length;
   console.log(failed === 0 ? `theme self-test: PASS (${cases.length} cases)` : `theme self-test: FAIL (${failed} of ${cases.length} cases)`);
@@ -429,19 +468,11 @@ const connections = dataMode === "api"
 if (dataMode === "api" && connections === null) problems.push("/api/v1/configuration/sources as admin: the tenant's connections could not be read, so its connection pages are not checked");
 for (const entry of pages) {
   const { subject, start, tables, expand, noHint, cookies } = entry;
-  let { path } = entry;
-  // the page opened: the path, or on api data the tenant's own connection of a mock connection's kind (MOCK_CONNECTIONS)
-  let url = path;
-  const kind = MOCK_CONNECTIONS[path.replace("/configuration/sources/", "")];
-  if (kind && dataMode === "api") {
-    if (connections === null) continue;
-    path = `/configuration/sources/<the tenant's ${kind} connection>`;
-    if (!connections[kind]) {
-      leftOut.push(`${path} as ${subject}: not checked (the tenant's Sources list holds no ${kind} connection)`);
-      continue;
-    }
-    url = `/configuration/sources/${connections[kind]}`;
-  }
+  // the page opened: the path, or on api data the tenant's own connection of a mock connection's kind (connectionTarget)
+  const target = connectionTarget(entry.path, subject, connections, dataMode);
+  const { path, url } = target;
+  if (target.skip === "note") leftOut.push(target.text);
+  if (target.skip) continue;
   // Clock in is an action: open the day through the route, so the page shows the clock
   if (start) await fetch(BASE + "/api/v1/me/day/start", { method: "POST", headers: { "x-cma-mock-subject": subject, "x-cma-request": "1" } });
   const ctx = await b.newContext({
@@ -452,7 +483,14 @@ for (const entry of pages) {
   // (Welcome on open, addition 0008z), so a page opened without the verifiers' header opens as asked, not on Welcome
   await ctx.addCookies(Object.entries({ "cma-session": "1", ...cookies }).map(([name, value]) => ({ name, value, domain: new URL(BASE).hostname, path: "/" })));
   const p = await ctx.newPage();
-  await p.goto(BASE + url);
+  // a failed load prints the path as shown, never a connection's id (the error's own text carries the address)
+  try {
+    await p.goto(BASE + url);
+  } catch (e) {
+    problems.push(`${path} as ${subject ?? "agent-one"}: the page did not load (${String(e.message).split("\n")[0].replaceAll(url, path)})`);
+    await ctx.close();
+    continue;
+  }
   await settle(p);
   await p.waitForLoadState("networkidle");
   // Calls per agent: open the first person's row and the not-linked row, so their splits are checked too

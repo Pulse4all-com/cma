@@ -17,18 +17,21 @@
 # 13 November 2026 note it), so the Live board has no outbound panel and Calls per agent says "No telephony connected".
 # On api data theme leaves out a check whose data the page does not hold (a row to open, a table, a header hint) when
 # the page says why (the no-access or not-found page, a not-connected or empty state by its test id, or a paragraph in
-# main that is one of the copy's empty states, "No deals in this period"), each as a "note  left out on api data: ..."
+# main that is a page's empty state, copy key empty, "No deals in this period"), each as a "note  left out on api data: ..."
 # line counted in its PASS line, and any other absence is a problem; it opens the mock connections' pages at dev's own
 # connection of each kind (a kind dev lacks is a note). Layout checks a board without telephony as its not-connected
 # state, with a note, and a part that stops is a problem of that part, the run going on to its end. Read the notes. The
 # run of 1 December 2026 on 3760015 failed on the missing telephony (records/n07e-dev-2026-12-01/README.md), the run of
-# 2 December 2026 on theme's 21 empty states and mock connection ids (records/n07e-dev-2026-12-02/README.md). Layout
+# 2 December 2026 on theme's 19 empty states and 2 mock connection ids (records/n07e-dev-2026-12-02/README.md). Layout
 # writes to dev (Speed to lead's goals set and emptied as the admin, among others): see that record's pull request.
 source "$(dirname "$0")/lib.sh"
 run_init n07e-dev "n07e-dev-$(date +%F)"
 
 [ -f web/verify/csp.mjs ] || stop_run "web/verify/csp.mjs is not in this checkout: switch to main after #324's merge"
 [ -d web/node_modules ] || stop_run "web/node_modules is missing: cd web && npm ci, then rerun"
+# verify:theme reads src/lib/copy.ts's empty states on api data, which needs Node to strip types (22.18 or later)
+node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' \
+  || stop_run "Node $(node --version) cannot load src/lib/copy.ts for verify:theme on api data: Node 22.18 or later"
 timeout 60 git fetch -q origin main || stop_run "git fetch origin main did not answer"
 SHA="${1:-$(git rev-parse --short=7 origin/main)}"
 [[ "$SHA" =~ ^[0-9a-f]{7}$ ]] || stop_run "the short sha is 7 hex characters (Cloud Build's SHORT_SHA), not ${SHA}"

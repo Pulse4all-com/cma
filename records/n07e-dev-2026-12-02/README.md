@@ -62,6 +62,7 @@ missing element, none a colour or contrast:
 - Not covered, 2 of the 21: the mock's connection ids c001 (customer records) and c002 (telephony) exist in mock data
   only; dev answers "This connection does not exist", a card without a test id, so no table.
 - The change that follows is in the pull request that adds this record: on api data `verify:theme` also takes a visible
-  paragraph in main whose whole text is one of `src/lib/copy.ts`'s empty states as the page's reason, and opens the
-  three mock connections' pages at the tenant's own connection of each kind; `--self-test` proves the branches.
-  `verify:layout`'s 414 are not fixed there; its pull request proposes how layout runs against dev.
+  paragraph in main whose whole text is a page's empty state (copy key `empty` in `src/lib/copy.ts`) as the page's
+  reason, and opens the three mock connections' pages at the tenant's own connection of each kind; `--self-test` proves
+  the branches. `verify:layout`'s 414 are not fixed there; that pull request's description groups them and proposes how
+  layout runs against dev.

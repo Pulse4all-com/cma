@@ -6,8 +6,8 @@ Amsterdam time.
 
 The sections "The merge" and "Prod's Browser check" were written down by Claude Code on 2 December 2026 at Martin's
 request, from his report, and the facts are his. His runner's log (`records/pr-325-merge-2026-12-02/` on his machine) is
-not in this folder. "npm audit on main" is Claude Code's, from its own session, named as such. No key, no secret, no
-personal data.
+not in this folder. In "npm audit on main" the expectation is Martin's and the run that agrees with it Claude Code's,
+named as such. No key, no secret, no personal data.
 
 ## The merge
 
@@ -29,10 +29,9 @@ The rollback target, should ef55b8d have to leave prod, is cma-web-00176-ts8.
 | Roster, next week | a cell saved ("Saved") and cleared |
 | Clock in, a status change, End workday, removing his own day | after 07:00; not yet reported when this note was written |
 
-## npm audit on main (Claude Code, 2 December 2026)
+## npm audit on main
 
-`npm ci` and `npm audit` in `web/` on main ef55b8d (this session's branch, which changes only `web/verify/theme.mjs`
-there): 1 critical, `cross-spawn` 7.0.0 to 7.0.6, "Command injection on Windows when spawning batch files"
-(GHSA-ghv9-86vm-4v8m), a dev dependency. #325 brought `npm audit` to zero on 27 November 2026; this advisory came
-after it. It concerns Windows only (Cloud Run and the Linux terminals do not spawn batch files) and is expected until
-Dependabot's `Pulse4all-com/cma#350` (cross-spawn 7.0.6 to 7.1.2 in `/web`; `#351` for `/ingest`) is merged.
+Martin: `npm audit` on main expects 1 critical, `cross-spawn` (Windows only), until Dependabot's
+`Pulse4all-com/cma#350` is merged. Claude Code's `npm ci` and `npm audit` in `web/` on 2 December 2026, on a branch
+whose `web/` equals main ef55b8d's but for `web/verify/theme.mjs`, answered the same: 1 critical, `cross-spawn`
+7.0.0 to 7.0.6 (the lock holds 7.0.6). #325 had brought `npm audit` to zero on 27 November 2026; this advisory came after.
