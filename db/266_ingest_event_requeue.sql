@@ -144,7 +144,8 @@ begin
     return query select p_error, 0, null::timestamptz, null::timestamptz;
   else
     return query select r.error, r.requeued, r.oldest, r.newest
-                 from jsonb_to_recordset(v_rows) as r(error text, requeued integer, oldest timestamptz, newest timestamptz);
+                 from jsonb_to_recordset(v_rows) as r(error text, requeued integer, oldest timestamptz, newest timestamptz)
+                 order by r.error collate "C";
   end if;
 end
 $$;

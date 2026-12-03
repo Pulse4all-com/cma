@@ -20,7 +20,8 @@
 --       old row's errors {"crm_http_400": 3}, the new row's filter, status received and requeued 3
 --   A4  a prefix: crm_% takes crm_http_4000 and crm_paced (two rows, in C order) and not crmXhttp_400 (no LIKE: an _ is
 --       itself); the same filter again answers one row (crm_%, 0, null, null) and is audited with requeued 0
---   A5  refusals, nothing written by any: cma_app cannot execute it (42501); cma_owner without a tenant, without a person,
+--   A5  refusals, nothing written by any: the login without set role cma_owner (CMA06, or 42501 when it is no member of
+--       cma_owner); cma_app cannot execute it (42501); cma_owner without a tenant, without a person,
 --       with a person of the other tenant, a system user holding the admin role, or an inactive admin (CMA01); a manager
 --       without tenant.configure (CMA06); a connection of the other tenant or none (CMA02); an
 --       error filter that is not an error code (CMA04: upper case, a % inside, a lone %, empty, null, a space)
@@ -180,9 +181,14 @@ begin
       'other_conn', pg_temp.v0010g_event(x1, 'b', 'other_conn', 'needs_review', 'crm_http_400'),
       'other_tenant', pg_temp.v0010g_event(x2, 'a', 'other_tenant', 'needs_review', 'crm_http_400'));
 
-    -- A5 first, so that its refusals are proven to write nothing: cma_app, then the owner without a full context
-    perform set_config('role', 'cma_app', true), set_config('app.tenant_id', x1 ->> 't', true), set_config('app.user_id', x1 ->> 'admin', true);
+    -- A5 first, so that its refusals are proven to write nothing: the login itself without set role cma_owner (CMA06 when
+    -- it is a member of cma_owner, as a person's IAM login is, else 42501; either refuses), cma_app, then the owner
+    -- without a full context
+    perform set_config('role', 'none', true), set_config('app.tenant_id', x1 ->> 't', true), set_config('app.user_id', x1 ->> 'admin', true);
     v_ans := pg_temp.v0010g_try((x1 ->> 'a')::uuid, 'crm_http_400');
+    v_ans := case when v_ans in ('CMA06', '42501') then 'refused' else v_ans end;
+    perform set_config('role', 'cma_app', true);
+    v_ans := v_ans || ',' || pg_temp.v0010g_try((x1 ->> 'a')::uuid, 'crm_http_400');
     perform pg_temp.v0010g_as(x1 - 't', 'admin');
     v_ans := v_ans || ',' || pg_temp.v0010g_try((x1 ->> 'a')::uuid, 'crm_http_400');
     perform pg_temp.v0010g_as(x1, 'nobody');
@@ -202,7 +208,7 @@ begin
     v_ans := v_ans || ',' || (select string_agg(pg_temp.v0010g_try((x1 ->> 'a')::uuid, f), ',' order by o)
                               from unnest(array['CRM_HTTP_400', 'crm_%http', '%', '', null, 'crm http']) with ordinality as t(f, o));
     select count(*) into v_n from cma.audit_log a where a.tenant_id in ((x1 ->> 't')::uuid, (x2 ->> 't')::uuid) and a.table_name = 'ingest_event';
-    if v_provoke or v_ans <> '42501,CMA01,CMA01,CMA01,CMA01,CMA01,CMA06,CMA02,CMA02,CMA02,CMA04,CMA04,CMA04,CMA04,CMA04,CMA04'
+    if v_provoke or v_ans <> 'refused,42501,CMA01,CMA01,CMA01,CMA01,CMA01,CMA06,CMA02,CMA02,CMA02,CMA04,CMA04,CMA04,CMA04,CMA04,CMA04'
        or v_n <> 0 or pg_temp.v0010g_state((e ->> 'p1')::uuid) <> 'needs_review/10/crm_http_400/open' then
       raise exception 'FAIL A5: refusals % (audit rows %, p1 %)', v_ans, v_n, pg_temp.v0010g_state((e ->> 'p1')::uuid);
     end if;
