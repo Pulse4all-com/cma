@@ -14,18 +14,24 @@
  * type the map names is read from the body; nothing else of it is kept (Airtable's expired paging,
  * LIST_RECORDS_ITERATOR_NOT_AVAILABLE, is paging_expired).
  *
+ * errorCategory, when true, keeps a failed answer's error category ({ "category": "VALIDATION_ERROR" }, HubSpot's
+ * shape) on the error as err.category, in lower case: upper-case letters and underscores only, at most 40, else
+ * none. Only that word is read from the body; its message, which can repeat a value the request carried, is
+ * never kept (the Shopify match's crm_http_400, 3 December 2026).
+ *
  * No redirect is followed (redirect: manual, so a 3xx answer is http_3xx like any other status): the
  * hosts are pinned, and a followed redirect would carry a vendor token to another host. A body is read
  * up to MAX_RESPONSE_BYTES; above that the call fails bad_response instead of filling the instance's
  * memory (audit 17 October 2026, 5.2-08).
  */
 export class SourceError extends Error {
-  constructor(code, status = null, rateLimit = null) {
+  constructor(code, status = null, rateLimit = null, category = null) {
     super(code);
     this.name = "SourceError";
     this.code = code;
     this.status = status;
     this.rateLimit = rateLimit;
+    this.category = category;
   }
 }
 
@@ -71,8 +77,21 @@ function errorCodeOf(text, errorCodes) {
   return typeof type === "string" && Object.hasOwn(errorCodes, type) ? errorCodes[type] : null;
 }
 
+/** A failed answer's error category (errorCategory): the word only, in lower case, or null. */
+export function errorCategoryOf(text) {
+  if (!text) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const c = parsed?.category;
+  return typeof c === "string" && /^[A-Z][A-Z_]{0,39}$/.test(c) ? c.toLowerCase() : null;
+}
+
 /** fetch → parsed JSON; throws SourceError. The caller passes the budget's signal. */
-export async function requestJson(url, { method = "GET", headers = {}, body, signal, maxBytes = MAX_RESPONSE_BYTES, onHeaders = null, errorCodes = null } = {}) {
+export async function requestJson(url, { method = "GET", headers = {}, body, signal, maxBytes = MAX_RESPONSE_BYTES, onHeaders = null, errorCodes = null, errorCategory = false } = {}) {
   let res;
   try {
     res = await fetch(url, {
@@ -101,7 +120,9 @@ export async function requestJson(url, { method = "GET", headers = {}, body, sig
     throw new SourceError("unreachable");
   }
   // 207 is HubSpot's multi-status for a batch with some ids not found: the body still holds the results
-  if (!res.ok && res.status !== 207) throw new SourceError(errorCodeOf(text, errorCodes) ?? `http_${res.status}`, res.status);
+  if (!res.ok && res.status !== 207) {
+    throw new SourceError(errorCodeOf(text, errorCodes) ?? `http_${res.status}`, res.status, null, errorCategory ? errorCategoryOf(text) : null);
+  }
   if (!text) return null;
   try {
     return JSON.parse(text);

@@ -19,7 +19,8 @@
  * Exactly one contact → the link set (cma.set_commerce_customer_contact); none or several → the link
  * cleared, counted in the run (match_none, match_several) and in data quality (0007d). A store without
  * crm_connection_id, or one whose CRM connection is inactive or of an adapter without contact lookups,
- * leaves the link as it is (match_not_configured). The email is never logged, stored or answered.
+ * leaves the link as it is (match_not_configured). The email is never logged, stored or answered. A failed lookup
+ * names its call and HubSpot's error category (crmCallCode: crm_search_email_400_validation_error on the event).
  */
 import { SourceError } from "../../core/http.mjs";
 import { ADAPTERS } from "../index.mjs";
@@ -37,6 +38,19 @@ export async function crmOf(store, settings, refSystem) {
   const adapter = crm && Object.hasOwn(ADAPTERS, crm.adapter) ? ADAPTERS[crm.adapter] : null;
   if (!crm || !adapter?.crm) return null;
   return { crm, adapter, refProperties: await store.refProperties(crm.connectionId, refSystem) };
+}
+
+/**
+ * The code of a failed CRM call (the event's error, cma.ingest_event.error, shows it after crm_): a source's HTTP refusal
+ * (http_<status>) names the call and HubSpot's error category, <call>_<status>[_<category>]: batch_read (the known
+ * links' check), search_email (the email lookup), search_ref (the ref properties' lookup), as
+ * search_ref_400_validation_error. Every other code stays as it is (rate_limited, paced and timeout stop the searches
+ * that follow; property_read_<status> is the ref properties' definition read). Not a SourceError: error.
+ */
+export function crmCallCode(call, err) {
+  if (!(err instanceof SourceError)) return "error";
+  if (Number.isInteger(err.status) && err.code === `http_${err.status}`) return `${call}_${err.status}${err.category ? `_${err.category}` : ""}`;
+  return err.code;
 }
 
 /**
@@ -70,7 +84,7 @@ export async function matchCustomers({ connection, store, side, nodes, budget })
     try {
       existing = await side.adapter.crm.existingContacts({ connection: side.crm, ids: linked.map((id) => links.get(id).contactId), budget });
     } catch (err) {
-      existingError = err instanceof SourceError ? err.code : "error";
+      existingError = crmCallCode("batch_read", err);
     }
   }
   for (const id of linked) {
@@ -108,7 +122,7 @@ export async function matchCustomers({ connection, store, side, nodes, budget })
         ? await side.adapter.crm.findContactsByEmail({ connection: side.crm, email, budget })
         : await side.adapter.crm.findContactsByProperties({ connection: side.crm, properties: side.refProperties, value: id, budget });
     } catch (err) {
-      const code = err instanceof SourceError ? err.code : "error";
+      const code = crmCallCode(email ? "search_email" : "search_ref", err);
       if (code === "rate_limited" || code === "paced" || code === "timeout") stopped = code;
       out.set(id, { outcome: "error", link: null, code });
       continue;
