@@ -9,7 +9,7 @@
 -- as FAIL; the verdict is reached only when the client goes on after an error (psql -v ON_ERROR_STOP=0, as the provoked
 -- run does). Run as your own IAM login after 266_ingest_event_requeue.sql.
 --   S1  the additions 0010f and 0010g are recorded; cma.ingest_event_requeue(uuid, text) is a volatile plpgsql function
---       with the caller's rights, owned by cma_owner, rows 10, its search path pinned (pg_catalog, cma), executable by none
+--       with the caller's rights, owned by cma_owner, rows 10, its search path pinned (pg_catalog, cma, pg_temp), executable by none
 --       of cma_app, cma_readonly and PUBLIC
 --   A1  connection A of tenant 1, as an active admin (tenant.configure): three events parked with crm_http_400 go back to received, attempts 0, next_attempt_at
 --       now(), error and processed_at cleared, due for the sweep's claim (received, next_attempt_at <= now()); the answer
@@ -17,7 +17,8 @@
 --   A2  nothing else moved: A's failed crm_http_400 event (not parked), its processed event, its parked crm_paced,
 --       crm_http_4000 and crmXhttp_400; connection B's parked crm_http_400; tenant 2's parked crm_http_400
 --   A3  the audit: one cma.audit_log row of tenant 1, table ingest_event, action update, the acting person and label, the
---       old row's errors {"crm_http_400": 3}, the new row's filter, status received and requeued 3
+--       old row's errors {"crm_http_400": 3} and the three events' ids in id order, the new row's filter, status received
+--       and requeued 3
 --   A4  a prefix: crm_% takes crm_http_4000 and crm_paced (two rows, in C order) and not crmXhttp_400 (no LIKE: an _ is
 --       itself); the same filter again answers one row (crm_%, 0, null, null) and is audited with requeued 0
 --   A5  refusals, nothing written by any: the login without set role cma_owner (CMA06, or 42501 when it is no member of
@@ -142,7 +143,7 @@ begin
      or not exists (select 1 from cma.schema_migration where version = '0010f')
      or p.oid is null or p.prosecdef or p.provolatile <> 'v' or p.prorows <> 10
      or (select l.lanname from pg_language l where l.oid = p.prolang) <> 'plpgsql'
-     or p.proowner <> 'cma_owner'::regrole or not coalesce(p.proconfig @> array['search_path=pg_catalog, cma'], false)
+     or p.proowner <> 'cma_owner'::regrole or not coalesce(p.proconfig @> array['search_path=pg_catalog, cma, pg_temp'], false)
      or has_function_privilege('cma_app', p.oid, 'execute') or has_function_privilege('cma_readonly', p.oid, 'execute')
      or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0) then
     raise exception 'FAIL S1: addition 0010f or 0010g not recorded, or cma.ingest_event_requeue not as designed (rights, owner, rows)';
@@ -244,7 +245,9 @@ begin
     select * into v_audit from cma.audit_log a where a.tenant_id = (x1 ->> 't')::uuid and a.table_name = 'ingest_event';
     if v_provoke or v_n <> 1 or v_audit.action <> 'update' or v_audit.actor_user_id is distinct from (x1 ->> 'admin')::uuid
        or v_audit.actor_label is distinct from 'verify:0010g' or v_audit.actor_db_role <> 'cma_owner'
-       or v_audit.old_row is distinct from jsonb_build_object('connection_id', x1 ->> 'a', 'status', 'needs_review', 'errors', '{"crm_http_400": 3}'::jsonb)
+       or v_audit.old_row is distinct from jsonb_build_object('connection_id', x1 ->> 'a', 'status', 'needs_review', 'errors', '{"crm_http_400": 3}'::jsonb,
+                                                              'event_ids', (select jsonb_agg(i order by i) from unnest(array[(e ->> 'p1')::uuid,
+                                                                            (e ->> 'p2')::uuid, (e ->> 'p3')::uuid]) as i))
        or v_audit.new_row is distinct from jsonb_build_object('connection_id', x1 ->> 'a', 'status', 'received', 'requeue', 'cma.ingest_event_requeue',
                                                               'error_filter', 'crm_http_400', 'requeued', 3)
        or exists (select 1 from cma.audit_log a where a.tenant_id = (x2 ->> 't')::uuid and a.table_name = 'ingest_event') then

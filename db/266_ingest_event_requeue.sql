@@ -21,8 +21,9 @@
 --       needs_review whose error is p_error exactly, or starts with it when p_error ends in % (crm_% takes every crm_
 --       code; the % is the only pattern character: an _ matches itself), go back to received with attempts 0,
 --       next_attempt_at now(), error and processed_at cleared: the sweep claims them at its next run. One row of
---       cma.audit_log (table_name ingest_event, action update, the person, the connection, the filter and the counts per
---       former error; ingest_event has no audit trigger since 0009w, so this row is the record). Answers one row per
+--       cma.audit_log (table_name ingest_event, action update, the person, the connection, the filter, the counts per
+--       former error and the ids of the events moved, in id order; ingest_event has no audit trigger since 0009w and the
+--       events' error is cleared, so this row is the record of which events were parked with what). Answers one row per
 --       former error (error, requeued, oldest and newest occurred_at), or one row (the filter, 0, null, null) when no
 --       event matched. Events in any other status are never touched: a received, failed, processed or ignored event
 --       stays as it is.
@@ -75,7 +76,7 @@ create or replace function cma.ingest_event_requeue(p_connection_id uuid, p_erro
 returns table (error text, requeued integer, oldest_occurred_at timestamptz, newest_occurred_at timestamptz)
 language plpgsql
 rows 10
-set search_path = pg_catalog, cma
+set search_path = pg_catalog, cma, pg_temp
 as $$
 #variable_conflict use_column
 declare
@@ -86,6 +87,7 @@ declare
   v_rows   jsonb;
   v_counts jsonb;
   v_total  integer;
+  v_ids    jsonb;
 begin
   if current_user <> 'cma_owner' then
     raise exception 'cma.ingest_event_requeue is for cma_owner only (set role cma_owner)' using errcode = 'CMA06';
@@ -120,7 +122,7 @@ begin
        set status = 'received', attempts = 0, next_attempt_at = now(), error = null, processed_at = null
       from parked p
      where ie.tenant_id = v_tenant and ie.id = p.id and ie.status = 'needs_review'
-    returning p.error, p.occurred_at
+    returning ie.id, p.error, p.occurred_at
   ), per_error as (
     select m.error, count(*)::integer as n, min(m.occurred_at) as oldest, max(m.occurred_at) as newest
     from moved m
@@ -129,13 +131,14 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object('error', g.error, 'requeued', g.n, 'oldest', g.oldest, 'newest', g.newest)
                             order by g.error collate "C"), '[]'::jsonb),
          coalesce(jsonb_object_agg(g.error, g.n) filter (where g.error is not null), '{}'::jsonb),
-         coalesce(sum(g.n), 0)::integer
-    into v_rows, v_counts, v_total
+         coalesce(sum(g.n), 0)::integer,
+         coalesce((select jsonb_agg(m.id order by m.id) from moved m), '[]'::jsonb)
+    into v_rows, v_counts, v_total, v_ids
   from per_error g;
 
   insert into cma.audit_log (tenant_id, table_name, action, old_row, new_row, actor_user_id, actor_label)
   values (v_tenant, 'ingest_event', 'update',
-          jsonb_build_object('connection_id', p_connection_id, 'status', 'needs_review', 'errors', v_counts),
+          jsonb_build_object('connection_id', p_connection_id, 'status', 'needs_review', 'errors', v_counts, 'event_ids', v_ids),
           jsonb_build_object('connection_id', p_connection_id, 'status', 'received', 'requeue', 'cma.ingest_event_requeue',
                              'error_filter', p_error, 'requeued', v_total),
           v_user, cma.current_actor_label());
