@@ -576,7 +576,7 @@ log-based distribution metric on it; until that metric exists the backend latenc
    Expected: the rows as yesterday; no "Updates still waiting" count and no parked write-backs; tickets without
    owner or market, unlinked task owners and shop customers without a contact not jumping. Then Configuration →
    Sources → each connection: events in the last 24 hours above 0 on a working day, parked events at 0 (each
-   parked event needs a person).
+   parked event needs a person: once its cause is fixed, `cma.ingest_event_requeue`, below).
 3. **Terminal:** the sweep's `outbox_pending` warnings and the reconcile's codes (section 8).
    Expected: nothing, and a nightly run without `webhook_*`, `account_mismatch` or `*_unavailable` codes.
 4. **Terminal:** the scheduler's last attempts (section 5, the `list` command).
@@ -630,6 +630,22 @@ log-based distribution metric on it; until that metric exists the backend latenc
 6. **Browser:** until each is settled: Admin console → Security → 2-Step Verification, the agents' unit
    (README Open decisions; READINESS, gates); GitHub → the repository's ruleset on `main` still requires a
    pull request.
+
+### Parked ingest events: sending them back
+
+An ingest event that fails `ingest.max_attempts` times is `needs_review` and the sweep leaves it. After the cause is fixed and deployed, send the connection's parked events with one error back to the sweep (`cma.ingest_event_requeue`, addition 0010g; `cma_owner` only, audited, counts per former error answered).
+
+**Studio (cma-prod-pg or cma-dev-pg)**, one Run (the Studio context block at the top of `docs/ingest/PROD_RUNBOOK.md` gives `<tenant_id>` and `<user_id>`, an active person holding `tenant.configure`):
+```sql
+set role cma_owner;
+set lock_timeout = '5s';   -- each Studio Run is its own session
+select set_config('app.tenant_id', '<tenant_id>', false),
+       set_config('app.user_id', '<user_id>', false),
+       set_config('app.actor_label', 'studio:<name>', false);
+select * from cma.ingest_event_requeue('<connection id>', 'crm_http_400');
+reset role;
+```
+Expected: one row per former error with its count (an error ending in `%` takes every code that starts with it). The events are `received` with attempts 0 and the sweep reads them within minutes; one `audit_log` row names the counts and the event ids.
 
 ## 11. Restore drill (quarterly; dev first, then prod)
 
