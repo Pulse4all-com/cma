@@ -4,7 +4,7 @@
 # Nothing here merges anything: every pull request is reviewed and squash-merged by hand (CLAUDE.md, Git
 # and release), and a merge touching web/** deploys prod. A security update is not held to the schedule.
 # No github-actions entry: the repository has no workflows. The docker entries (4 November 2026, CVE-2026-111497)
-# propose base image bumps from the Dockerfiles' FROM lines (the pinned node:22.23.4-alpine), whatever builds the
+# propose base image bumps from the Dockerfiles' FROM lines (the pinned node:22.23.5-alpine), whatever builds the
 # image: a Node.js security release arrives as a pull request that bumps the pin (docs/decisions.md, 4 Nov 2026).
 version: 2
 updates:
