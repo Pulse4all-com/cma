@@ -15,8 +15,9 @@
 --
 -- What it adds
 --   cma.ingest_event_requeue(p_connection_id uuid, p_error text)
---       for cma_owner only (Studio, after set role cma_owner and the context: app.tenant_id and app.user_id, a person of
---       that tenant); not executable by cma_app, cma_readonly or PUBLIC. The connection's events with status
+--       for cma_owner only (Studio, after set role cma_owner and the context: app.tenant_id and app.user_id, an active
+--       person of that tenant holding tenant.configure, as cma.outbox_resolve asks); not executable by cma_app,
+--       cma_readonly or PUBLIC. The connection's events with status
 --       needs_review whose error is p_error exactly, or starts with it when p_error ends in % (crm_% takes every crm_
 --       code; the % is the only pattern character: an _ matches itself), go back to received with attempts 0,
 --       next_attempt_at now(), error and processed_at cleared: the sweep claims them at its next run. One row of
@@ -25,14 +26,19 @@
 --       former error (error, requeued, oldest and newest occurred_at), or one row (the filter, 0, null, null) when no
 --       event matched. Events in any other status are never touched: a received, failed, processed or ignored event
 --       stays as it is.
---       Refusals: CMA06 not cma_owner; CMA01 no tenant or no acting person of the tenant in the context; CMA02 no such
+--       The audit row's error keys are the events' former error codes (ingest codes, at most 200 characters, as the
+--       column holds them); no value of a customer is in it.
+--       Refusals: CMA06 not cma_owner; CMA01 no tenant, no acting user, an inactive one, one of another tenant or a
+--       system user; CMA06 an acting person without tenant.configure; CMA02 no such
 --       connection in the tenant; CMA04 an error filter that is not an error code (lower case, digits and _, at most
 --       200, an optional % at the end).
 --
 -- Performance: an operator's one-off in Studio, not on the application's path (no page, poll or report reads it, so no
--- row in 131_time_all.sql and no budget in web/verify/round-trips.json). It reads the connection's events through
--- ingest_event_object_idx (tenant, connection, …); no new index on ingest_event (a busy table). It locks only the rows it
--- updates (row locks, no table lock).
+-- row in 131_time_all.sql and no budget in web/verify/round-trips.json). It reads only the connection's parked events,
+-- through the partial index ingest_event_needs_review_idx (tenant, connection) where status = 'needs_review'
+-- (76_audit_hardening.sql); no new index on ingest_event (a busy table). It locks only the rows it updates (row locks, no
+-- table lock); the sweep's claim (cma.ingest_claim_events) takes received and failed events with skip locked, so it never
+-- waits on them. The Studio call sets its own lock_timeout.
 --
 -- Order: dev first, then 267_verify_ingest_event_requeue.sql there (normal and provoked); then prod after the merge,
 -- 267 too (it writes nothing: its tenant is a throwaway one, rolled back). No function is re-created, so no other verify
@@ -69,6 +75,7 @@ create or replace function cma.ingest_event_requeue(p_connection_id uuid, p_erro
 returns table (error text, requeued integer, oldest_occurred_at timestamptz, newest_occurred_at timestamptz)
 language plpgsql
 rows 10
+set search_path = pg_catalog, cma
 as $$
 #variable_conflict use_column
 declare
@@ -86,8 +93,10 @@ begin
   if v_tenant is null then
     raise exception 'no tenant in the context: set app.tenant_id first' using errcode = 'CMA01';
   end if;
-  if v_user is null or not exists (select 1 from cma.app_user u where u.tenant_id = v_tenant and u.id = v_user and u.kind = 'person') then
-    raise exception 'no acting person of the tenant in the context: set app.user_id to your own user first' using errcode = 'CMA01';
+  -- the acting person: an active user of the tenant holding tenant.configure, as cma.outbox_resolve asks (CMA01, CMA06)
+  v_user := cma.assert_permission('tenant.configure');
+  if not exists (select 1 from cma.app_user u where u.tenant_id = v_tenant and u.id = v_user and u.kind = 'person') then
+    raise exception 'user % is not a person: set app.user_id to your own user', v_user using errcode = 'CMA01';
   end if;
   if p_connection_id is null
      or not exists (select 1 from cma.integration_connection c where c.tenant_id = v_tenant and c.id = p_connection_id) then

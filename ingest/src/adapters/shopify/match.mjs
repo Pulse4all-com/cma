@@ -93,8 +93,8 @@ export async function matchCustomers({ connection, store, side, nodes, budget })
     else gone += 1;
   }
 
-  // One customer's lookup failing fails that customer only. A rate limit, a missed slot or a timeout on the
-  // CRM's search stops the searches that follow (they would hit the same limit): those customers fail with the
+  // One customer's lookup failing fails that customer only. A rate limit, a missed slot, a timeout or a refused
+  // property definition read on the CRM's side stops the searches that follow (they would hit the same limit): those customers fail with the
   // same code and the sweep tries them again; the customers already matched keep their outcome
   let stopped = null;
   for (const id of ids) {
@@ -123,7 +123,8 @@ export async function matchCustomers({ connection, store, side, nodes, budget })
         : await side.adapter.crm.findContactsByProperties({ connection: side.crm, properties: side.refProperties, value: id, budget });
     } catch (err) {
       const code = crmCallCode(email ? "search_email" : "search_ref", err);
-      if (code === "rate_limited" || code === "paced" || code === "timeout") stopped = code;
+      // a refused definition read (a missing scope) would be refused again for every customer that follows
+      if (code === "rate_limited" || code === "paced" || code === "timeout" || code.startsWith("property_read_")) stopped = code;
       out.set(id, { outcome: "error", link: null, code });
       continue;
     } finally {

@@ -9,8 +9,9 @@
 -- as FAIL; the verdict is reached only when the client goes on after an error (psql -v ON_ERROR_STOP=0, as the provoked
 -- run does). Run as your own IAM login after 266_ingest_event_requeue.sql.
 --   S1  the additions 0010f and 0010g are recorded; cma.ingest_event_requeue(uuid, text) is a volatile plpgsql function
---       with the caller's rights, owned by cma_owner, rows 10, executable by none of cma_app, cma_readonly and PUBLIC
---   A1  connection A of tenant 1: three events parked with crm_http_400 go back to received, attempts 0, next_attempt_at
+--       with the caller's rights, owned by cma_owner, rows 10, its search path pinned (pg_catalog, cma), executable by none
+--       of cma_app, cma_readonly and PUBLIC
+--   A1  connection A of tenant 1, as an active admin (tenant.configure): three events parked with crm_http_400 go back to received, attempts 0, next_attempt_at
 --       now(), error and processed_at cleared, due for the sweep's claim (received, next_attempt_at <= now()); the answer
 --       is one row: crm_http_400, 3, the oldest and newest occurred_at
 --   A2  nothing else moved: A's failed crm_http_400 event (not parked), its processed event, its parked crm_paced,
@@ -20,7 +21,8 @@
 --   A4  a prefix: crm_% takes crm_http_4000 and crm_paced (two rows, in C order) and not crmXhttp_400 (no LIKE: an _ is
 --       itself); the same filter again answers one row (crm_%, 0, null, null) and is audited with requeued 0
 --   A5  refusals, nothing written by any: cma_app cannot execute it (42501); cma_owner without a tenant, without a person,
---       with a person of the other tenant or a system user (CMA01); a connection of the other tenant or none (CMA02); an
+--       with a person of the other tenant, a system user holding the admin role, or an inactive admin (CMA01); a manager
+--       without tenant.configure (CMA06); a connection of the other tenant or none (CMA02); an
 --       error filter that is not an error code (CMA04: upper case, a % inside, a lone %, empty, null, a space)
 --   A6  status never widened: an event in received or failed with the filter's error is not touched, so a requeue cannot
 --       reset an event the sweep holds
@@ -57,9 +59,23 @@ begin
   insert into cma.user_role (tenant_id, user_id, role_id)
   select v_t, v_id, ar.id from cma.app_role ar where ar.tenant_id = v_t and ar.key = 'admin';
   v := v || jsonb_build_object('admin', v_id);
+  -- a system user holding the admin role (so the person check, not the permission, refuses it), an inactive admin and a
+  -- manager (no tenant.configure)
   insert into cma.app_user (tenant_id, email, display_name, kind)
   values (v_t, format('verify-%s-system@example.invalid', p_slug), 'system', 'system') returning id into v_id;
+  insert into cma.user_role (tenant_id, user_id, role_id)
+  select v_t, v_id, ar.id from cma.app_role ar where ar.tenant_id = v_t and ar.key = 'admin';
   v := v || jsonb_build_object('system', v_id);
+  insert into cma.app_user (tenant_id, email, display_name, status)
+  values (v_t, format('verify-%s-gone@example.invalid', p_slug), 'gone', 'inactive') returning id into v_id;
+  insert into cma.user_role (tenant_id, user_id, role_id)
+  select v_t, v_id, ar.id from cma.app_role ar where ar.tenant_id = v_t and ar.key = 'admin';
+  v := v || jsonb_build_object('gone', v_id);
+  insert into cma.app_user (tenant_id, email, display_name)
+  values (v_t, format('verify-%s-mgr@example.invalid', p_slug), 'mgr') returning id into v_id;
+  insert into cma.user_role (tenant_id, user_id, role_id)
+  select v_t, v_id, ar.id from cma.app_role ar where ar.tenant_id = v_t and ar.key = 'manager';
+  v := v || jsonb_build_object('mgr', v_id);
   insert into cma.integration_connection (tenant_id, adapter, name, external_account_id, token_secret_name)
   values (v_t, 'shopify', 'Verify store A', 'verify-' || p_slug || '-a', 'verify-token-a') returning id into v_id;
   v := v || jsonb_build_object('a', v_id);
@@ -125,13 +141,13 @@ begin
      or not exists (select 1 from cma.schema_migration where version = '0010f')
      or p.oid is null or p.prosecdef or p.provolatile <> 'v' or p.prorows <> 10
      or (select l.lanname from pg_language l where l.oid = p.prolang) <> 'plpgsql'
-     or p.proowner <> 'cma_owner'::regrole
+     or p.proowner <> 'cma_owner'::regrole or not coalesce(p.proconfig @> array['search_path=pg_catalog, cma'], false)
      or has_function_privilege('cma_app', p.oid, 'execute') or has_function_privilege('cma_readonly', p.oid, 'execute')
      or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0) then
     raise exception 'FAIL S1: addition 0010f or 0010g not recorded, or cma.ingest_event_requeue not as designed (rights, owner, rows)';
   end if;
   insert into verify_0010g values (1, 'S1 addition, function and rights', 'PASS',
-    'volatile plpgsql, caller''s rights, owner cma_owner, rows 10, no execute for cma_app, cma_readonly or PUBLIC');
+    'volatile plpgsql, caller''s rights, owner cma_owner, rows 10, search path pinned, no execute for cma_app, cma_readonly or PUBLIC');
 end
 $$;
 
@@ -175,6 +191,10 @@ begin
     v_ans := v_ans || ',' || pg_temp.v0010g_try((x1 ->> 'a')::uuid, 'crm_http_400');
     perform pg_temp.v0010g_as(x1, 'system');
     v_ans := v_ans || ',' || pg_temp.v0010g_try((x1 ->> 'a')::uuid, 'crm_http_400');
+    perform pg_temp.v0010g_as(x1, 'gone');
+    v_ans := v_ans || ',' || pg_temp.v0010g_try((x1 ->> 'a')::uuid, 'crm_http_400');
+    perform pg_temp.v0010g_as(x1, 'mgr');
+    v_ans := v_ans || ',' || pg_temp.v0010g_try((x1 ->> 'a')::uuid, 'crm_http_400');
     perform pg_temp.v0010g_as(x1, 'admin');
     v_ans := v_ans || ',' || pg_temp.v0010g_try((x2 ->> 'a')::uuid, 'crm_http_400')
                    || ',' || pg_temp.v0010g_try(null, 'crm_http_400')
@@ -182,7 +202,7 @@ begin
     v_ans := v_ans || ',' || (select string_agg(pg_temp.v0010g_try((x1 ->> 'a')::uuid, f), ',' order by o)
                               from unnest(array['CRM_HTTP_400', 'crm_%http', '%', '', null, 'crm http']) with ordinality as t(f, o));
     select count(*) into v_n from cma.audit_log a where a.tenant_id in ((x1 ->> 't')::uuid, (x2 ->> 't')::uuid) and a.table_name = 'ingest_event';
-    if v_provoke or v_ans <> '42501,CMA01,CMA01,CMA01,CMA01,CMA02,CMA02,CMA02,CMA04,CMA04,CMA04,CMA04,CMA04,CMA04'
+    if v_provoke or v_ans <> '42501,CMA01,CMA01,CMA01,CMA01,CMA01,CMA06,CMA02,CMA02,CMA02,CMA04,CMA04,CMA04,CMA04,CMA04,CMA04'
        or v_n <> 0 or pg_temp.v0010g_state((e ->> 'p1')::uuid) <> 'needs_review/10/crm_http_400/open' then
       raise exception 'FAIL A5: refusals % (audit rows %, p1 %)', v_ans, v_n, pg_temp.v0010g_state((e ->> 'p1')::uuid);
     end if;

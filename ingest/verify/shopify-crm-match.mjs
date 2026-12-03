@@ -193,6 +193,13 @@ fake.refuseProperty = 429;
 m = await match([["7000000000301", node("7000000000301")], ["7000000000999", node("7000000000999")]]);
 expect("C9 the definition read rate limited → rate_limited, the next lookup stopped", [m.get("7000000000301")?.code, m.get("7000000000999")?.code, fake.searches],
   ["rate_limited", "rate_limited", 0], ["property_read_429", "rate_limited", 0]);
+reset();
+fake.refuseProperty = 403;
+m = await match([["7000000000301", node("7000000000301")], ["7000000000302", node("7000000000302")], ["7000000000303", node("7000000000303")]]);
+expect("C10 a refused definition read stops the batch's next lookups (one read, not three)",
+  [[...m.values()].map((x) => x.code).join(","), fake.propertyReads],
+  ["property_read_403_missing_scopes,property_read_403_missing_scopes,property_read_403_missing_scopes", 1],
+  ["property_read_403_missing_scopes,property_read_403_missing_scopes,property_read_403_missing_scopes", 3]);
 expect("C8 an event error stays within 100 characters", crmErrorOf(`search_email_400_${"x".repeat(200)}`).length, 100, 60);
 
 // ---- D. Unchanged ------------------------------------------------------------------------------------------------------
