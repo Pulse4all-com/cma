@@ -647,6 +647,32 @@ reset role;
 ```
 Expected: one row per former error with its count (an error ending in `%` takes every code that starts with it). The events are `received` with attempts 0 and the sweep reads them within minutes; one `audit_log` row names the counts and the event ids.
 
+The status check, a few minutes later: where the requeued events are now. `audit_log` has no index on `new_row->>'requeue'`, so the read is held to the last hour through `changed_at` (the index `audit_log_time_idx`, tenant and `changed_at`); without that window it reads the whole audit log (46.8 s in prod on 4 December 2026). A requeue older than an hour: widen the interval to just past its time, never drop it.
+
+**Studio (the same instance)**, one Run:
+```sql
+set role cma_owner;
+with r as (
+  select a.old_row -> 'event_ids' as ids
+  from cma.audit_log a
+  where a.tenant_id = '<tenant_id>'
+    and a.changed_at > now() - interval '1 hour'
+    and a.table_name = 'ingest_event'
+    and a.new_row ->> 'requeue' = 'cma.ingest_event_requeue'
+    and a.new_row ->> 'connection_id' = '<connection id>'
+  order by a.changed_at desc
+  limit 1
+)
+select ie.status, ie.attempts, ie.error, count(*) as events, max(ie.processed_at) as last_processed_at
+from r
+cross join lateral jsonb_array_elements_text(r.ids) as e(id)
+join cma.ingest_event ie on ie.tenant_id = '<tenant_id>' and ie.id = e.id::uuid
+group by ie.status, ie.attempts, ie.error
+order by ie.status collate "C", ie.attempts, ie.error collate "C";
+reset role;
+```
+Expected: within a second; the latest requeue's events by status, all `processed` or `ignored` once the sweep has read them (`ignored`: the object is gone at the source); `received` means the sweep has not reached them yet, `failed` or `needs_review` with an error that the cause is not fixed. No rows: no requeue of that connection within the hour.
+
 ## 11. Restore drill (quarterly; dev first, then prod)
 
 Backups and point-in-time recovery are configured and confirmed before every prod migration (README, Release
