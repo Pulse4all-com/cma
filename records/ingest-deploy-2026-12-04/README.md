@@ -50,4 +50,15 @@ serves that key; `docs/OPERATIONS.md` 10 now gives the check with a window on `c
 One more GB event was not parked, so the requeue left it: a `cma.reconcile` event for `commerce_customer` from 03:32, at
 attempt 9, due again at 07:40.
 
-PENDING: its outcome at 07:40, from Martin.
+Its outcome, read in Studio (cma-prod-pg) at 09:15:
+
+| Event | Status | When | Attempts | Error | Ingest |
+|---|---|---|---|---|---|
+| `cma.reconcile`, `commerce_customer`, from 03:32 | `processed` | 07:41:23 | 10 | none | `1f8a4267` |
+
+At 09:15 no Shopify Pulse4all GB event was `received`, `failed` or `needs_review`: 0.
+
+## The outcome
+
+All 43 `crm_http_400` events of Shopify Pulse4all GB are resolved: 42 by the requeue (41 `processed`, 1 `ignored`) and 1
+by its own retry (`processed` at attempt 10), all on `ingest:1f8a4267`.
