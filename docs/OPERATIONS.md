@@ -608,8 +608,8 @@ log-based distribution metric on it; until that metric exists the backend latenc
    ```bash
    gcloud sql instances describe cma-prod-pg --project=p4a-cma-prod --format='value(state,settings.availabilityType,settings.backupConfiguration.enabled,settings.backupConfiguration.pointInTimeRecoveryEnabled)'
    ```
-   Expected: `RUNNABLE REGIONAL True True`. The maintenance window is week 2, Sunday 02:00 UTC in prod (week 1
-   in dev); Google announces an update in the Console.
+   Expected: `RUNNABLE REGIONAL True True`. The maintenance window is Sunday 02:00 UTC on the stable update track in prod
+   (the canary track in dev, a week earlier); Google announces an update in the Console.
 4. **Terminal:** certificates and the alert policies.
    ```bash
    gcloud compute ssl-certificates list --project=p4a-cma-prod --global --format='table(name,managed.status,managed.domainStatus,expireTime.date("%d %b %Y"))'
