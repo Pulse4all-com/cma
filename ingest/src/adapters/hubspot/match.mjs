@@ -25,6 +25,7 @@ import { getSecret, SecretUnavailable } from "../../core/secrets.mjs";
 import { SourceError } from "../../core/http.mjs";
 import { Pace } from "../../core/pace.mjs";
 import { toE164 } from "../../core/hash.mjs";
+import { warn } from "../../core/log.mjs";
 import { hubspotClient, RATES } from "./read.mjs";
 
 /** The contact properties the email and phone lookups of the legacy call import rely on (addition 0008zg) */
@@ -36,6 +37,8 @@ export const LOOKUP_PROPERTIES = [ADDITIONAL_EMAILS, ...PHONE_SEARCH_PROPERTIES,
 export const MAX_CANDIDATES = 5;
 
 const paces = new Map(); // CRM connection id → the pace of its searches in this process
+const propertyChecks = new Map(); // "<CRM connection id>:<property>" → { at, held }, per process
+const PROPERTY_CHECK_MS = 60 * 60_000;
 
 function paceOf(connectionId) {
   if (!paces.has(connectionId)) paces.set(connectionId, new Pace(RATES.search));
@@ -146,15 +149,58 @@ export async function missingContactProperties({ connection, names, budget }) {
   return missing;
 }
 
-/** The contact ids (at most two) holding the value in any of the properties (one search, OR across them). */
+/**
+ * Which of the given contact properties the portal holds, checked once an hour per CRM connection and property in this
+ * process (one GET of the definition each; a 404 is missing). A missing one is logged once per check with the
+ * connection and the property's name (configuration, never a value). Another failure of the definition's read fails
+ * with property_read_<status> (and HubSpot's error category) when HubSpot refused it, so the caller can tell it from the
+ * search's own; rate_limited, timeout and the other codes stay as they are.
+ */
+async function heldProperties(api, connection, names) {
+  const now = Date.now();
+  const held = [];
+  for (const name of names) {
+    const key = `${connection.connectionId}:${name}`;
+    let check = propertyChecks.get(key);
+    if (!check || now - check.at > PROPERTY_CHECK_MS) {
+      try {
+        await api.property("contact", name);
+        check = { at: now, held: true };
+      } catch (err) {
+        if (!(err instanceof SourceError)) throw err;
+        if (err.code !== "http_404") {
+          // an HTTP refusal names the read; rate_limited, timeout and the like keep their code (they stop the searches)
+          if (Number.isInteger(err.status) && err.code === `http_${err.status}`) {
+            throw new SourceError(`property_read_${err.status}${err.category ? `_${err.category}` : ""}`, err.status, err.rateLimit, err.category);
+          }
+          throw err;
+        }
+        check = { at: now, held: false };
+        warn("hubspot contact property missing", { connectionId: connection.connectionId, property: name });
+      }
+      propertyChecks.set(key, check);
+    }
+    if (check.held) held.push(name);
+  }
+  return held;
+}
+
+/**
+ * The contact ids (at most two) holding the value in any of the properties (one search, OR across them). Only the
+ * properties the portal holds are searched: HubSpot refuses a search that names a property it does not have (400,
+ * VALIDATION_ERROR), which parked a store's customers without an email when the connection's second ref slot
+ * (contact_shopify_id_2) was mapped but missing in the live portal (3 December 2026). None held: none found.
+ */
 export async function findContactsByProperties({ connection, properties, value, budget }) {
   const props = [...new Set((properties ?? []).filter((p) => typeof p === "string" && /^[a-z0-9_]{1,100}$/.test(p)))].slice(0, 5);
   const v = typeof value === "string" ? value.trim() : "";
   if (!props.length || !v) return [];
   const api = await clientOf(connection, budget);
+  const held = await heldProperties(api, connection, props);
+  if (!held.length) return [];
   await slot(connection, budget);
   const r = await api.search("contact", {
-    filterGroups: props.map((p) => ({ filters: [{ propertyName: p, operator: "EQ", value: v }] })),
+    filterGroups: held.map((p) => ({ filters: [{ propertyName: p, operator: "EQ", value: v }] })),
     properties: ["hs_object_id"], limit: 2,
   });
   return [...new Set((r?.results ?? []).map((x) => String(x.id)))];
@@ -174,7 +220,8 @@ export async function existingContacts({ connection, ids, budget }) {
   return new Set(want.filter((id) => answered.has(id)));
 }
 
-/** Test aid: forget the search paces of this process. */
+/** Test aid: forget the search paces and the property checks of this process. */
 export function resetSearchPaces() {
   paces.clear();
+  propertyChecks.clear();
 }

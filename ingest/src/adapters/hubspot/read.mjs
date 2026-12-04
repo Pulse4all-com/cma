@@ -83,7 +83,8 @@ export function hubspotClient(token, budget) {
     budget.guard?.();
     await budget.pace?.(kind);
     budget.count?.(endpointOf(method, path));
-    return requestJson(`${base}${path}`, { method, headers, body, signal: budget.signal(PER_CALL_MS), onHeaders });
+    // errorCategory: a failed answer keeps HubSpot's error category (VALIDATION_ERROR, …), never its message
+    return requestJson(`${base}${path}`, { method, headers, body, signal: budget.signal(PER_CALL_MS), onHeaders, errorCategory: true });
   };
   return {
     /** One CRM search page: POST /crm/v3/objects/{type}/search. */

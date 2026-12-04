@@ -93,6 +93,14 @@ function groupEvents(events) {
   return [...groups.values()];
 }
 
+/**
+ * A failed match's event error: crm_ and the CRM side's code (crmCallCode: the call, its status and HubSpot's error
+ * category, as crm_search_ref_400_validation_error), at most 100 characters of the event's 200.
+ */
+export function crmErrorOf(code) {
+  return `crm_${code}`.slice(0, 100);
+}
+
 function codeOf(err) {
   return err instanceof SourceError ? err.code : typeof err?.code === "string" && /^[a-z][a-z0-9_]{0,59}$/.test(err.code) ? err.code : "readback_error";
 }
@@ -235,7 +243,7 @@ export async function readBack({ connection, config, events, store, budget }) {
       const side = await crmOf(store, settings, connection.adapter);
       ({ matches, gone } = await matchCustomers({ connection, store, side, nodes: toMatch, budget }));
     } catch (err) {
-      matchError = `crm_${codeOf(err)}`.slice(0, 60);
+      matchError = crmErrorOf(codeOf(err));
     }
   }
 
@@ -256,7 +264,7 @@ export async function readBack({ connection, config, events, store, budget }) {
     const m = cid ? matches.get(cid) : null;
     // the batch's own reads failed (the CMA's links or the CRM side), or this customer's lookup did
     if ((cid && toMatch.has(cid) && matchError) || m?.outcome === "error") {
-      units.push(unit(g.events, "failed", matchError ?? `crm_${m.code}`.slice(0, 60)));
+      units.push(unit(g.events, "failed", matchError ?? crmErrorOf(m.code)));
       continue;
     }
     const writes = {};
